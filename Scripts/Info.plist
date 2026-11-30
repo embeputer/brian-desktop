@@ -43,6 +43,10 @@
 	<string>Fonts</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Brian listens while you hold Fn so you can talk instead of type.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Brian turns what you say into text on this Mac.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

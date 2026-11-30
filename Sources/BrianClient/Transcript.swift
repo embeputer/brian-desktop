@@ -107,6 +107,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var thinkingLevels: [String]
     public var forkPoints: [ForkPoint]
     public var remoteSummary: String?
+    public var pendingDialogs: [PendingDialog]
 
     public init(
         phase: SessionPhase,
@@ -122,7 +123,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         models: [ModelChoice] = [],
         thinkingLevels: [String] = [],
         forkPoints: [ForkPoint] = [],
-        remoteSummary: String? = nil
+        remoteSummary: String? = nil,
+        pendingDialogs: [PendingDialog] = []
     ) {
         self.phase = phase
         self.messages = messages
@@ -138,6 +140,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         self.thinkingLevels = thinkingLevels
         self.forkPoints = forkPoints
         self.remoteSummary = remoteSummary
+        self.pendingDialogs = pendingDialogs
     }
 
     public static let disconnected = SessionSnapshot(

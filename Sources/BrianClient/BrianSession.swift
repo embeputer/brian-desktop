@@ -60,20 +60,44 @@ public final class BrianSession {
         }
     }
 
-    public func sendPrompt(_ text: String) throws {
+    /// Whether permission prompts and choices are held for `answerDialog` instead of cancelled.
+    /// Turn this on only when the UI shows `snapshot.pendingDialogs`.
+    public var surfacesDialogs: Bool {
+        get { lock.sync { reducer.surfacesDialogs } }
+        set { lock.sync { reducer.surfacesDialogs = newValue } }
+    }
+
+    public func sendPrompt(_ text: String, images: [PromptImage] = []) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
         let running = lock.sync { started && !stopped }
         guard running else {
             throw BrianClientError(message: "Not connected to brian.")
         }
         mutate { $0.noteOutgoingPrompt(trimmed) }
         do {
-            try write(type: "prompt", fields: ["message": trimmed])
+            var fields: [String: Any] = ["message": trimmed]
+            if !images.isEmpty { fields["images"] = images.map(\.wireObject) }
+            try write(type: "prompt", fields: fields)
         } catch {
             mutate { $0.noteSendFailure(error.localizedDescription) }
             throw error
         }
+    }
+
+    /// Answer a pending dialog: `confirmed` for a confirm, `value` for a select, neither to cancel.
+    public func answerDialog(id: String, confirmed: Bool? = nil, value: String? = nil) throws {
+        try requireRunning()
+        var object: [String: Any] = ["id": id, "type": "extension_ui_response"]
+        if let confirmed {
+            object["confirmed"] = confirmed
+        } else if let value {
+            object["value"] = value
+        } else {
+            object["cancelled"] = true
+        }
+        try writeRaw(RpcWire.line(object))
+        mutate { $0.resolveDialog(id) }
     }
 
     public func abort() throws {

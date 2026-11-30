@@ -159,6 +159,35 @@ final class DesktopModel: ObservableObject {
         }
     }
 
+    /// Whether prompts can carry images. Only the local RPC session takes them.
+    var supportsImages: Bool { rpc != nil }
+
+    /// Send a prompt from outside the main composer (the quick chat). Returns whether it went out.
+    @discardableResult
+    func send(_ text: String, images: [PromptImage] = []) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if let rpc {
+            do {
+                try rpc.sendPrompt(trimmed, images: images)
+                return true
+            } catch {
+                snapshot.statusLine = error.localizedDescription
+                return false
+            }
+        }
+        if let serve {
+            serve.sendPrompt(trimmed)
+            return true
+        }
+        return false
+    }
+
+    /// Answer a permission prompt or choice Brian is waiting on.
+    func answerDialog(id: String, confirmed: Bool? = nil, value: String? = nil) {
+        performRPC { try $0.answerDialog(id: id, confirmed: confirmed, value: value) }
+    }
+
     func abort() {
         try? rpc?.abort()
         serve?.cancelPrompt()
@@ -267,6 +296,7 @@ final class DesktopModel: ObservableObject {
             workingDirectory: workingDirectory
         )
         let session = BrianSession(configuration: configuration)
+        session.surfacesDialogs = true
         session.onChange = { [weak self] snapshot in
             self?.publish(snapshot)
         }

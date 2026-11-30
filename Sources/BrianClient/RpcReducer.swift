@@ -12,9 +12,16 @@ struct RpcReducer {
     private var awaitingSettle = false
     private var didExit = false
     private let stderrLimit = 8_000
+    /// When true, `confirm` and `select` requests wait in `snapshot.pendingDialogs`
+    /// for the client to answer; otherwise they are cancelled as before.
+    var surfacesDialogs = false
 
     init(snapshot: SessionSnapshot = .disconnected) {
         self.snapshot = snapshot
+    }
+
+    mutating func resolveDialog(_ id: String) {
+        snapshot.pendingDialogs.removeAll { $0.id == id }
     }
 
     mutating func noteStatusLine(_ line: String) {
@@ -77,6 +84,7 @@ struct RpcReducer {
 
     mutating func noteExit(code: Int32) {
         didExit = true
+        snapshot.pendingDialogs = []
         closeOpenAssistant()
         snapshot.phase = .exited(code)
         snapshot.statusLine = code == 0 ? "brian exited" : "brian exited (\(code))"
@@ -486,6 +494,16 @@ struct RpcReducer {
             }
             return []
         case "setWidget", "setTitle", "set_editor_text":
+            return []
+        case "confirm" where surfacesDialogs && !id.isEmpty:
+            let title = JSONLookup.string(object["title"]) ?? "Confirm"
+            let message = JSONLookup.string(object["message"]) ?? ""
+            snapshot.pendingDialogs.append(PendingDialog(id: id, title: title, message: message, kind: .confirm))
+            return []
+        case "select" where surfacesDialogs && !id.isEmpty:
+            let title = JSONLookup.string(object["title"]) ?? "Choose"
+            let options = (object["options"] as? [Any])?.compactMap { JSONLookup.string($0) } ?? []
+            snapshot.pendingDialogs.append(PendingDialog(id: id, title: title, kind: .select(options: options)))
             return []
         case "select", "confirm", "input", "editor":
             let title = JSONLookup.string(object["title"]) ?? method

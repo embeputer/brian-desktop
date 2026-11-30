@@ -9,6 +9,20 @@ On first launch you choose one of two paths. The choice is stored in UserDefault
 
 An older build stored only an executable path in `dev.brian.desktop.executable`. That value is read as a local choice when the new setting is absent.
 
+## Quick chat
+
+A small floating chat, like the quick entry in Claude desktop or Codex. It shares the main window's connection, so both show one conversation. Brian stays in the menu bar after the window closes (turn it off in Settings, Quick chat).
+
+- **Double-tap ⌘** (or press both ⌘ keys) opens it at the bottom of the screen under the pointer. Esc or a click elsewhere closes it.
+- **Screenshot chip.** The display under the pointer is attached to your next prompt. Remove it with the x, or turn it off in Settings. Local Brian only: `brian serve` takes text.
+- **`/` commands** autocomplete from Brian's command list.
+- **Permission prompts.** When Brian asks to confirm something or pick an option, the buttons appear in the quick chat and in the main window.
+- **Hold Fn to talk.** Speech is transcribed on this Mac; releasing Fn sends it. The mic button does the same by click.
+- **Working card** shows progress, elapsed time and a stop button.
+- **Spoken replies.** Replies to something you said are read aloud. Settings can also read replies to typed prompts.
+
+It needs Accessibility (the shortcuts), Screen Recording (screenshots), and Microphone and Speech Recognition (voice). Each is optional; the chat works without them.
+
 ## Requirements
 
 - macOS 14 or later

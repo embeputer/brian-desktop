@@ -4,7 +4,9 @@ import BrianClient
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var model = DesktopModel()
+    @ObservedObject var model: DesktopModel
+    @EnvironmentObject private var quickChat: QuickChatController
+    @Environment(\.openWindow) private var openWindow
     @State private var showsTools = false
     @EnvironmentObject private var updates: UpdateController
     @FocusState private var composerFocused: Bool
@@ -35,6 +37,11 @@ struct ContentView: View {
         .clearWindowContainer()
         .onAppear {
             model.connectIfNeeded()
+            quickChat.openMainWindow = {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            quickChat.start()
             updates.checkOnLaunch()
             if model.launchStep == .ready {
                 composerFocused = true
@@ -88,6 +95,13 @@ struct ContentView: View {
                 if !model.snapshot.stderr.isEmpty {
                     Divider()
                     stderrDisclosure
+                }
+                if !model.snapshot.pendingDialogs.isEmpty {
+                    Divider()
+                    DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
+                        model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                    }
+                    .padding(12)
                 }
                 Divider()
                 composer
