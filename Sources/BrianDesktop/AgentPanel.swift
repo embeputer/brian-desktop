@@ -1380,10 +1380,8 @@ private struct McpPreset: Identifiable {
         // Productivity & Communication
         McpPreset(id: "granola", name: "Granola", tagline: "Meeting notes & transcripts", url: "https://mcp.granola.ai/mcp", monogram: "Gr", category: .productivity),
         McpPreset(id: "notion", name: "Notion", tagline: "Pages, docs & databases", url: "https://mcp.notion.com/mcp", monogram: "N", category: .productivity),
-        McpPreset(id: "slack", name: "Slack", tagline: "Channels, threads & messages", url: "https://mcp.slack.com/mcp", monogram: "Sl", category: .productivity),
         McpPreset(id: "linear", name: "Linear", tagline: "Issues, cycles & roadmaps", url: "https://mcp.linear.app/mcp", monogram: "Li", category: .productivity),
         McpPreset(id: "atlassian", name: "Atlassian", tagline: "Jira issues & Confluence docs", url: "https://mcp.atlassian.com/v1/mcp", monogram: "At", category: .productivity),
-        McpPreset(id: "asana", name: "Asana", tagline: "Projects, tasks & timelines", url: "https://mcp.asana.com/v2/mcp", monogram: "As", category: .productivity),
         McpPreset(id: "todoist", name: "Todoist", tagline: "Personal tasks & schedules", url: "https://ai.todoist.net/mcp", monogram: "Td", category: .productivity),
         McpPreset(id: "monday", name: "Monday", tagline: "Boards, items & workflows", url: "https://mcp.monday.com/mcp", monogram: "Mo", category: .productivity),
         McpPreset(id: "intercom", name: "Intercom", tagline: "Conversations & help center", url: "https://mcp.intercom.com/mcp", monogram: "Ic", category: .productivity),
@@ -1408,7 +1406,6 @@ private struct McpPreset: Identifiable {
         McpPreset(id: "canva", name: "Canva", tagline: "Decks, assets & brand designs", url: "https://mcp.canva.com/mcp", monogram: "Cv", category: .designAndBusiness),
         McpPreset(id: "webflow", name: "Webflow", tagline: "Sites, CMS & publishing", url: "https://mcp.webflow.com/mcp", monogram: "Wf", category: .designAndBusiness),
         McpPreset(id: "stripe", name: "Stripe", tagline: "Payments, customers & invoices", url: "https://mcp.stripe.com", monogram: "St", category: .designAndBusiness),
-        McpPreset(id: "hubspot", name: "HubSpot", tagline: "CRM contacts, deals & notes", url: "https://mcp.hubspot.com", monogram: "HS", category: .designAndBusiness),
         McpPreset(id: "paypal", name: "PayPal", tagline: "Orders, invoices & payouts", url: "https://mcp.paypal.com/mcp", monogram: "PP", category: .designAndBusiness),
     ]
 }
