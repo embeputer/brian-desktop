@@ -10,12 +10,6 @@ private enum WorkspaceDestination: Equatable {
     case section(AgentSection)
 }
 
-private enum BrianTabMode: String, CaseIterable, Identifiable {
-    case board = "Board"
-    case chat = "Chat"
-    var id: String { rawValue }
-}
-
 struct ContentView: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject private var blobStore = BrianBlobStore.shared
@@ -23,7 +17,7 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var showsSidebar = true
     @State private var destination: WorkspaceDestination = .chat
-    @State private var brianTabMode: BrianTabMode = .board
+    @State private var brianTabMode: BrianHomeTab = BrianHomeTabPersistence.resolveInitialTab()
     @State private var selectedPin: HomePin?
     @State private var showsConnectionPopover = false
     @State private var showsBlobPicker = false
@@ -98,8 +92,22 @@ struct ContentView: View {
         } message: {
             Text(UpdatePromptCopy.upToDateMessage(version: updates.currentVersion.version))
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            let resolved = BrianHomeTabPersistence.resolveInitialTab()
+            if resolved != brianTabMode {
+                brianTabMode = resolved
+            }
+            BrianHomeTabPersistence.recordActivity()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            BrianHomeTabPersistence.recordActivity()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            BrianHomeTabPersistence.recordActivity()
             model.stop()
+        }
+        .onChange(of: brianTabMode) { _, newMode in
+            BrianHomeTabPersistence.recordSelection(newMode)
         }
         .onChange(of: model.snapshot.phase) { oldPhase, newPhase in
             if oldPhase == .streaming && newPhase == .ready && model.hasRpc {
@@ -398,7 +406,7 @@ struct ContentView: View {
     @ViewBuilder
     private var mainCanvas: some View {
         VStack(spacing: 0) {
-            if !showsSidebar || destination != .chat || !model.snapshot.messages.isEmpty {
+            if !showsSidebar || destination != .chat || model.activeProjectID == nil || !model.snapshot.messages.isEmpty {
                 canvasTopBar
             }
 
@@ -462,7 +470,7 @@ struct ContentView: View {
 
             if destination == .chat && model.activeProjectID == nil {
                 BrianSegmentedControl(
-                    options: BrianTabMode.allCases,
+                    options: BrianHomeTab.allCases,
                     label: { $0.rawValue },
                     selection: $brianTabMode
                 )

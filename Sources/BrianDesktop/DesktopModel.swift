@@ -575,6 +575,7 @@ final class DesktopModel: ObservableObject {
         defaults.removeObject(forKey: QuickChatController.speakKey)
         defaults.removeObject(forKey: QuickChatController.screenshotKey)
         defaults.removeObject(forKey: Self.sharedLocalFolderKey)
+        BrianHomeTabPersistence.reset(defaults: defaults)
         sharedLocalFolder = nil
         settings = nil
         welcomeSeen = false

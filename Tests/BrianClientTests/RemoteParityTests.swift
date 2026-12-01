@@ -53,4 +53,25 @@ final class RemoteParityTests: XCTestCase {
         )
         XCTAssertEqual(withBody, ["skill", "new", "demo", "--description", "Demo skill", "--instructions", "Step 1\nStep 2"])
     }
+
+    func testHomeTabDefaultsToBoardRemembersChatAndResetsAfterTwoHours() {
+        let suite = "brian.homeTab.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(BrianHomeTabPersistence.resolveInitialTab(defaults: defaults, now: t0), .board)
+
+        BrianHomeTabPersistence.recordSelection(.chat, defaults: defaults, now: t0)
+        // 30 minutes later: stays on Chat
+        XCTAssertEqual(
+            BrianHomeTabPersistence.resolveInitialTab(defaults: defaults, now: t0.addingTimeInterval(30 * 60)),
+            .chat
+        )
+        // 2 hours later: returns to Board
+        XCTAssertEqual(
+            BrianHomeTabPersistence.resolveInitialTab(defaults: defaults, now: t0.addingTimeInterval(2 * 60 * 60)),
+            .board
+        )
+    }
 }
