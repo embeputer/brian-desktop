@@ -219,11 +219,7 @@ enum WindowBackdrop {
 
 }
 
-private final class BackdropBlurView: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-}
+private final class BackdropBlurView: NSVisualEffectView {}
 
 /// `NSHostingView` reports itself as opaque, so AppKit flattens the translucent veil onto a solid fill.
 private enum ClearWindows {
