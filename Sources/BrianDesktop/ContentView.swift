@@ -298,57 +298,70 @@ struct ContentView: View {
             switch destination {
             case .chat:
                 if model.activeProjectID == nil && brianTabMode == .board {
-                    HomePinboardView(
-                        model: model,
-                        pinboard: model.home,
-                        goals: model.goals,
-                        workbench: model.workbench,
-                        selectedPin: $selectedPin,
-                        onOpenGoals: { destination = .goals },
-                        onOpenRoutines: { destination = .section(.routines) }
-                    )
-                    bottomComposerArea
+                    ZStack(alignment: .bottom) {
+                        HomePinboardView(
+                            model: model,
+                            pinboard: model.home,
+                            goals: model.goals,
+                            workbench: model.workbench,
+                            selectedPin: $selectedPin,
+                            onOpenGoals: { destination = .goals },
+                            onOpenRoutines: { destination = .section(.routines) }
+                        )
+                        .safeAreaInset(edge: .bottom) {
+                            Color.clear.frame(height: 108)
+                        }
+                        bottomComposerArea(placeholder: "Reply to Brian…")
+                    }
                 } else if model.snapshot.messages.isEmpty {
                     emptyHome
                 } else {
-                    transcript
-                    bottomComposerArea
+                    ZStack(alignment: .bottom) {
+                        transcript
+                        bottomComposerArea(placeholder: "Reply to Brian…")
+                    }
                 }
             case .goals:
-                GoalsPage(
-                    model: model,
-                    goals: model.goals,
-                    onWorkOnGoal: { goal in
-                        destination = .chat
-                        brianTabMode = .chat
-                        var prompt = "Let's work on this goal: \(goal.title)"
-                        if !goal.notes.isEmpty {
-                            prompt += "\n\nContext: \(goal.notes)"
+                ZStack(alignment: .bottom) {
+                    GoalsPage(
+                        model: model,
+                        goals: model.goals,
+                        onWorkOnGoal: { goal in
+                            destination = .chat
+                            brianTabMode = .chat
+                            var prompt = "Let's work on this goal: \(goal.title)"
+                            if !goal.notes.isEmpty {
+                                prompt += "\n\nContext: \(goal.notes)"
+                            }
+                            let remaining = goal.steps.filter { !$0.done }.map(\.title)
+                            if !remaining.isEmpty {
+                                prompt += "\n\nRemaining steps:\n" + remaining.map { "- \($0)" }.joined(separator: "\n")
+                            }
+                            _ = model.send(prompt)
+                            composerFocused = true
                         }
-                        let remaining = goal.steps.filter { !$0.done }.map(\.title)
-                        if !remaining.isEmpty {
-                            prompt += "\n\nRemaining steps:\n" + remaining.map { "- \($0)" }.joined(separator: "\n")
-                        }
-                        _ = model.send(prompt)
-                        composerFocused = true
+                    )
+                    .safeAreaInset(edge: .bottom) {
+                        Color.clear.frame(height: 84)
                     }
-                )
-                .safeAreaInset(edge: .bottom) {
-                    floatingNavPill
-                        .padding(.bottom, 16)
+                    floatingPillFadeFooter
                 }
             case .integrations:
-                IntegrationsPage(model: model, workbench: model.workbench)
-                    .safeAreaInset(edge: .bottom) {
-                        floatingNavPill
-                            .padding(.bottom, 16)
-                    }
+                ZStack(alignment: .bottom) {
+                    IntegrationsPage(model: model, workbench: model.workbench)
+                        .safeAreaInset(edge: .bottom) {
+                            Color.clear.frame(height: 84)
+                        }
+                    floatingPillFadeFooter
+                }
             case .section(let section):
-                AgentSectionPage(model: model, workbench: model.workbench, section: section)
-                    .safeAreaInset(edge: .bottom) {
-                        floatingNavPill
-                            .padding(.bottom, 16)
-                    }
+                ZStack(alignment: .bottom) {
+                    AgentSectionPage(model: model, workbench: model.workbench, section: section)
+                        .safeAreaInset(edge: .bottom) {
+                            Color.clear.frame(height: 84)
+                        }
+                    floatingPillFadeFooter
+                }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: destination)
@@ -459,13 +472,13 @@ struct ContentView: View {
         .frame(width: 300)
     }
 
-    // MARK: - Centered Empty Home
+    // MARK: - Centered Empty Home (Greeting in Middle, Dock at Bottom)
 
     private var emptyHome: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 40)
+            Spacer()
 
-            VStack(spacing: 24) {
+            VStack(spacing: 10) {
                 if let project = model.activeProject {
                     VStack(spacing: 6) {
                         HStack(spacing: 10) {
@@ -476,53 +489,45 @@ struct ContentView: View {
                                 .foregroundStyle(BrianTheme.ink)
                         }
                         Text(project.directoryPath)
-                            .font(.system(size: 12))
+                            .font(BrianFont.ui(12))
                             .foregroundStyle(BrianTheme.secondaryInk)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 } else {
                     HStack(spacing: 12) {
-                        BrianMark(size: 32)
+                        BrianMark(size: 34, state: brianBlobState)
                         Text(greetingText)
                             .font(NewSpiritFont.font(size: 32))
                             .foregroundStyle(BrianTheme.ink)
                     }
                 }
 
-                VStack(spacing: 10) {
-                    if !model.snapshot.pendingDialogs.isEmpty {
-                        DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
-                            model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                if let hint = emptyStatusHint {
+                    HStack(spacing: 8) {
+                        Text(hint)
+                            .font(BrianFont.ui(12.5))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                        if case .failed = model.snapshot.phase {
+                            Button("Reconnect") { model.reconnect() }
+                                .buttonStyle(.plain)
+                                .font(BrianFont.ui(12.5, weight: .medium))
+                                .foregroundStyle(BrianTheme.ink)
+                        } else if case .exited = model.snapshot.phase {
+                            Button("Reconnect") { model.reconnect() }
+                                .buttonStyle(.plain)
+                                .font(BrianFont.ui(12.5, weight: .medium))
+                                .foregroundStyle(BrianTheme.ink)
                         }
                     }
-                    slashPopover
-                    composerDock(placeholder: "How can I help you today?")
-                    if let hint = emptyStatusHint {
-                        HStack(spacing: 8) {
-                            Text(hint)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(BrianTheme.secondaryInk)
-                            if case .failed = model.snapshot.phase {
-                                Button("Reconnect") { model.reconnect() }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(BrianTheme.ink)
-                            } else if case .exited = model.snapshot.phase {
-                                Button("Reconnect") { model.reconnect() }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(BrianTheme.ink)
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
+                    .padding(.top, 2)
                 }
-                .frame(maxWidth: 700)
             }
             .padding(.horizontal, 36)
 
-            Spacer(minLength: 72)
+            Spacer()
+
+            bottomComposerArea(placeholder: "How can I help you today?")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -548,7 +553,7 @@ struct ContentView: View {
                 .frame(maxWidth: 680, alignment: .leading)
                 .padding(.horizontal, 32)
                 .padding(.top, 16)
-                .padding(.bottom, 28)
+                .padding(.bottom, 118)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: scrollToken) { _, _ in
@@ -560,7 +565,29 @@ struct ContentView: View {
         }
     }
 
-    private var bottomComposerArea: some View {
+    private var bottomFadeGradient: some View {
+        LinearGradient(
+            stops: [
+                .init(color: BrianTheme.canvas.opacity(0), location: 0.0),
+                .init(color: BrianTheme.canvas.opacity(0.82), location: 0.38),
+                .init(color: BrianTheme.canvas, location: 0.72),
+                .init(color: BrianTheme.canvas, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .allowsHitTesting(false)
+    }
+
+    private var floatingPillFadeFooter: some View {
+        floatingNavPill
+            .padding(.top, 32)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
+            .background(bottomFadeGradient)
+    }
+
+    private func bottomComposerArea(placeholder: String) -> some View {
         VStack(spacing: 8) {
             if !model.snapshot.pendingDialogs.isEmpty {
                 DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
@@ -568,13 +595,14 @@ struct ContentView: View {
                 }
             }
             slashPopover
-            composerDock(placeholder: "Reply to Brian…")
+            composerDock(placeholder: placeholder)
         }
         .frame(maxWidth: 700)
         .padding(.horizontal, 24)
-        .padding(.top, 6)
+        .padding(.top, 38)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
+        .background(bottomFadeGradient)
     }
 
     private func composerDock(placeholder: String) -> some View {
