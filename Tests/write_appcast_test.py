@@ -390,6 +390,17 @@ class PublishReleaseTests(unittest.TestCase):
             self.assertIn("GH_TOKEN", result.stderr)
             self.assertEqual(tree.commands(), [])
 
+    def test_unsigned_release_publishes_when_app_key_is_empty(self) -> None:
+        with self._release_tree(version="0.2.0", build="2") as tree:
+            source = tree.root / "Sources" / "BrianClient" / "UpdateSigning.swift"
+            source.write_text('public enum UpdateSigning {\n    public static let publicKey = ""\n}\n', encoding="utf-8")
+            result = tree.run(signing_key=None)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            item = json.loads((tree.capture / "appcast.json").read_text(encoding="utf-8"))["items"][0]
+            self.assertEqual(item["sha256"], hashlib.sha256(b"dmg-bytes").hexdigest())
+            self.assertNotIn("signature", item)
+            self.assertIn("create", tree.commands())
+
     def test_a_missing_or_wrong_signing_key_does_not_call_github(self) -> None:
         with self._release_tree(version="0.2.0", build="2") as tree:
             result = tree.run(signing_key=None)
