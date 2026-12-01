@@ -491,8 +491,8 @@ private struct MarkdownTableView: View {
     var body: some View {
         let columnCount = max(headers.count, rows.map(\.count).max() ?? 0)
         ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
                     ForEach(0..<columnCount, id: \.self) { col in
                         cellText(col < headers.count ? headers[col] : "", bold: true)
                             .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
@@ -503,8 +503,10 @@ private struct MarkdownTableView: View {
                 .background(BrianTheme.surface)
 
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Divider().overlay(BrianTheme.border)
-                    HStack(spacing: 0) {
+                    Divider()
+                        .overlay(BrianTheme.border)
+                        .gridCellUnsizedAxes(.horizontal)
+                    GridRow {
                         ForEach(0..<columnCount, id: \.self) { col in
                             cellText(col < row.count ? row[col] : "", bold: false)
                                 .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
