@@ -411,7 +411,11 @@ struct RpcReducer {
                           !callID.isEmpty
                     else { continue }
                     let args = JSONLookup.object(blockObj["arguments"]) ?? [:]
-                    upsertSubBrianRun(makeInitialSubBrianRun(id: callID, args: args))
+                    let initialRun = makeInitialSubBrianRun(id: callID, args: args)
+                    upsertSubBrianRun(initialRun)
+                    snapshot.messages.append(
+                        ChatMessage(role: .status, text: subBrianRunLabel(initialRun), subBrianRunID: callID)
+                    )
                 }
             }
             if role == "toolResult", JSONLookup.string(object["toolName"]) == "subagent" {
@@ -420,7 +424,11 @@ struct RpcReducer {
                 updateSubBrianRun(id: callID, payload: object, isFinal: true, isError: isError)
                 if let run = snapshot.subBrianRuns.first(where: { $0.id == callID }) {
                     let label = subBrianRunLabel(run)
-                    snapshot.messages.append(ChatMessage(role: .status, text: label, subBrianRunID: callID))
+                    if let existingIndex = snapshot.messages.firstIndex(where: { $0.subBrianRunID == callID }) {
+                        snapshot.messages[existingIndex].text = label
+                    } else {
+                        snapshot.messages.append(ChatMessage(role: .status, text: label, subBrianRunID: callID))
+                    }
                 }
                 continue
             }
