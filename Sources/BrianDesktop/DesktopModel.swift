@@ -128,29 +128,62 @@ final class DesktopModel: ObservableObject {
         }
     }
 
+    private var remoteProbeGeneration = 0
+    private var isProbingRemote = false
+
     func startRemote() {
         guard !isBusy else { return }
+        let fromSetup = showsSetup
         switch ServeAddress.parse(address: remoteAddress, token: remoteToken) {
         case .failure(let error):
             setupError = error.message
         case .success(let endpoint):
             setupError = nil
-            isChoosingConnection = false
-            let saved = ConnectionSettings(
-                mode: .remote,
-                executablePath: executablePath,
-                remoteAddress: endpoint.baseURL.absoluteString,
-                remoteToken: endpoint.token
-            )
-            store.save(saved)
-            settings = saved
-            remoteAddress = saved.remoteAddress
-            openServe(endpoint)
+            if fromSetup {
+                isBusy = true
+                isProbingRemote = true
+                remoteProbeGeneration += 1
+                let generation = remoteProbeGeneration
+                ServeSession.verifyReachable(endpoint: endpoint) { [weak self] result in
+                    DispatchQueue.main.async {
+                        guard let self, self.remoteProbeGeneration == generation else { return }
+                        self.isProbingRemote = false
+                        self.isBusy = false
+                        switch result {
+                        case .failure(let error):
+                            self.setupError = error.message
+                        case .success:
+                            self.commitRemoteConnection(endpoint)
+                        }
+                    }
+                }
+            } else {
+                commitRemoteConnection(endpoint)
+            }
         }
     }
 
+    private func commitRemoteConnection(_ endpoint: ServeEndpoint) {
+        isChoosingConnection = false
+        let saved = ConnectionSettings(
+            mode: .remote,
+            executablePath: executablePath,
+            remoteAddress: endpoint.baseURL.absoluteString,
+            remoteToken: endpoint.token
+        )
+        store.save(saved)
+        settings = saved
+        remoteAddress = saved.remoteAddress
+        openServe(endpoint)
+    }
+
     func cancelSetup() {
-        guard canCancelSetup else { return }
+        guard canCancelSetup, !isBusy || isProbingRemote else { return }
+        if isProbingRemote {
+            remoteProbeGeneration += 1
+            isProbingRemote = false
+            isBusy = false
+        }
         isChoosingConnection = false
         setupError = nil
         connectIfNeeded()

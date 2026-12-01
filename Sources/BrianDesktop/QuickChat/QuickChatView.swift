@@ -21,7 +21,7 @@ struct QuickChatView: View {
             Spacer(minLength: 0)
             card
         }
-        .frame(width: 620, height: 480, alignment: .bottom)
+        .frame(width: 680, height: 540, alignment: .bottom)
         .onAppear { focused = true }
     }
 
@@ -46,8 +46,10 @@ struct QuickChatView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.22), radius: 26, y: 10)
-        .padding(24)
+        .shadow(color: .black.opacity(0.20), radius: 20, y: 8)
+        .padding(.horizontal, 54)
+        .padding(.top, 44)
+        .padding(.bottom, 52)
     }
 
     @ViewBuilder

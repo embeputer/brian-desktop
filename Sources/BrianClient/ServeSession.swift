@@ -136,6 +136,74 @@ public final class ServeSession {
         status?.cancel()
     }
 
+    /// Probes `/v1/health` and `/v1/status` before committing a remote server connection.
+    public static func verifyReachable(
+        endpoint: ServeEndpoint,
+        timeout: TimeInterval = 6,
+        transport: ServeTransport = URLSessionServeTransport(),
+        completion: @escaping (Result<Void, BrianClientError>) -> Void
+    ) {
+        guard endpoint.protectsToken else {
+            completion(.failure(BrianClientError(message: ServeAddress.cleartextRemoteMessage)))
+            return
+        }
+        var healthReq = URLRequest(url: endpoint.url(path: "/v1/health"))
+        healthReq.httpMethod = "GET"
+        healthReq.timeoutInterval = timeout
+        let hostLabel = endpoint.baseURL.host ?? endpoint.baseURL.absoluteString
+        _ = transport.send(request: healthReq) { result in
+            switch result {
+            case .failure:
+                completion(.failure(BrianClientError(
+                    message: "Hello, can't reach Brian's server at \(hostLabel). Make sure brian serve or brian wake is running and reachable."
+                )))
+            case .success(let (status, data)):
+                guard (200..<300).contains(status) else {
+                    completion(.failure(BrianClientError(
+                        message: "Hello, can't reach Brian's server at \(hostLabel) (HTTP \(status))."
+                    )))
+                    return
+                }
+                guard let object = JSONLookup.object(from: data), JSONLookup.bool(object["ok"]) == true else {
+                    completion(.failure(BrianClientError(
+                        message: "Hello, can't reach Brian's server at \(hostLabel) (unexpected response)."
+                    )))
+                    return
+                }
+                var statusReq = URLRequest(url: endpoint.url(path: "/v1/status"))
+                statusReq.httpMethod = "GET"
+                statusReq.timeoutInterval = timeout
+                statusReq.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+                _ = transport.send(request: statusReq) { authResult in
+                    switch authResult {
+                    case .failure:
+                        completion(.failure(BrianClientError(
+                            message: "Hello, can't reach Brian's server at \(hostLabel). Make sure brian serve or brian wake is running and reachable."
+                        )))
+                    case .success(let (authStatus, authData)):
+                        if authStatus == 401 {
+                            completion(.failure(BrianClientError(
+                                message: "Reached Brian's server, but the access token was rejected. Check ~/.brian/agent/serve.json."
+                            )))
+                        } else if (200..<300).contains(authStatus) {
+                            guard (try? JSONSerialization.jsonObject(with: authData)) is [String: Any] else {
+                                completion(.failure(BrianClientError(
+                                    message: "Hello, can't reach Brian's server at \(hostLabel) (unexpected response)."
+                                )))
+                                return
+                            }
+                            completion(.success(()))
+                        } else {
+                            completion(.failure(BrianClientError(
+                                message: "Hello, can't reach Brian's server at \(hostLabel) (HTTP \(authStatus))."
+                            )))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func send(_ request: URLRequest, completion: @escaping (Result<(Int, Data), Error>) -> Void) {
         let task = transport.send(request: request, completion: completion)
         lock.lock()

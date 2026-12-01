@@ -34,8 +34,10 @@ struct BrianDesktopApp: App {
             }
         }
 
-        MenuBarExtra("Brian", systemImage: "bubble.left.fill") {
+        MenuBarExtra {
             QuickChatMenu(controller: quickChat)
+        } label: {
+            MenuBarBlobLabel()
         }
 
         Settings {
@@ -47,6 +49,38 @@ struct BrianDesktopApp: App {
                     .tabItem { Label("Quick chat", systemImage: "bubble.left") }
             }
         }
+    }
+}
+
+/// Renders the user's chosen Brian blob as the macOS menu bar icon.
+private struct MenuBarBlobLabel: View {
+    @ObservedObject private var blobStore = BrianBlobStore.shared
+
+    var body: some View {
+        if let image = renderedImage {
+            Image(nsImage: image)
+                .accessibilityLabel(blobStore.displayName)
+        } else {
+            Text(blobStore.displayName)
+        }
+    }
+
+    @MainActor
+    private var renderedImage: NSImage? {
+        let renderer = ImageRenderer(
+            content: BrianBlobView(
+                shape: blobStore.shape,
+                color: blobStore.color,
+                size: 18,
+                state: .idle
+            )
+            .frame(width: 18, height: 18)
+        )
+        renderer.scale = 2
+        guard let nsImage = renderer.nsImage else { return nil }
+        nsImage.size = NSSize(width: 18, height: 18)
+        nsImage.isTemplate = false
+        return nsImage
     }
 }
 

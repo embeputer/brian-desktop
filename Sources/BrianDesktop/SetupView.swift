@@ -96,7 +96,7 @@ struct SetupView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                BrianField(placeholder: "host:7333", text: $model.remoteAddress)
+                BrianField(placeholder: "192.168.1.20:7333 or host.ts.net:7333", text: $model.remoteAddress)
                 SecureField("Access token", text: $model.remoteToken)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
@@ -107,12 +107,18 @@ struct SetupView: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(BrianTheme.border, lineWidth: 1)
                     )
-                Text("Find the bearer token in ~/.brian/agent/serve.json on your server. Use an SSH tunnel to localhost:7333 or an HTTPS proxy.")
+                Text("Find the bearer token in ~/.brian/agent/serve.json on your server. Works directly over LAN/Tailscale or an HTTPS URL.")
                     .font(.system(size: 12))
                     .foregroundStyle(BrianTheme.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                BrianPrimaryButton(title: "Connect", disabled: model.isBusy) {
-                    model.startRemote()
+                HStack(spacing: 10) {
+                    BrianPrimaryButton(title: model.isBusy ? "Connecting…" : "Connect", disabled: model.isBusy) {
+                        model.startRemote()
+                    }
+                    if model.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                 }
                 .padding(.top, 2)
             }

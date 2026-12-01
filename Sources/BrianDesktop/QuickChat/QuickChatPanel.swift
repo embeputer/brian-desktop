@@ -14,7 +14,7 @@ final class QuickChatPanel {
     var onDismiss: () -> Void = {}
     var isVisible: Bool { panel?.isVisible == true }
 
-    private static let size = NSSize(width: 620, height: 460)
+    private static let size = NSSize(width: 680, height: 540)
 
     func present<Content: View>(_ content: Content) {
         if let panel, panel.isVisible {
@@ -26,7 +26,7 @@ final class QuickChatPanel {
         let visible = screen.visibleFrame
         let frame = NSRect(
             x: visible.midX - Self.size.width / 2,
-            y: visible.minY + 24,
+            y: visible.minY + 4,
             width: Self.size.width,
             height: Self.size.height
         )
@@ -43,6 +43,8 @@ final class QuickChatPanel {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
         panel.isMovableByWindowBackground = true
         panel.onEscape = { [weak self] in self?.dismiss() }
         panel.contentView = NSHostingView(rootView: content)
@@ -91,7 +93,6 @@ final class QuickChatPanel {
     }
 
     private func focus(_ panel: KeyPanel) {
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 }
