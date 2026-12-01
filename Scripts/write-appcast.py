@@ -50,7 +50,7 @@ def write_appcast(
     tag: str,
     repo: str,
     output_path: Path,
-    signing_key_path: Path,
+    signing_key_path: Path | None,
     app_key_source: Path,
     notes: str = "",
     max_bytes: int = MAXIMUM_DOWNLOAD_BYTES,
@@ -90,11 +90,18 @@ def write_appcast(
         )
 
     sha256 = _sha256(dmg_path)
-    signature = sign_update(
-        signing_key_path,
-        app_key_source,
-        signed_message(version, build, sha256),
-    )
+    expected_public_key = optional_app_public_key(app_key_source)
+    signature: str | None = None
+    if signing_key_path is not None:
+        signature = sign_update(
+            signing_key_path,
+            app_key_source,
+            signed_message(version, build, sha256),
+        )
+    elif expected_public_key:
+        raise AppcastError(
+            "BRIAN_UPDATE_SIGNING_KEY is required because UpdateSigning.publicKey is configured in the app."
+        )
 
     item = {
         "version": version,
@@ -108,7 +115,8 @@ def write_appcast(
         item["releaseNotes"] = notes
     item["length"] = length
     item["sha256"] = sha256
-    item["signature"] = signature
+    if signature is not None:
+        item["signature"] = signature
     payload = {"items": [item]}
     output_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return payload
@@ -119,7 +127,7 @@ def signed_message(version: str, build: str, sha256: str) -> bytes:
     return f"dev.brian.desktop update\nversion={version}\nbuild={build}\nsha256={sha256.lower()}\n".encode("utf-8")
 
 
-def app_public_key(source: Path) -> str:
+def optional_app_public_key(source: Path) -> str:
     try:
         text = source.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
@@ -127,7 +135,11 @@ def app_public_key(source: Path) -> str:
     match = APP_KEY_PATTERN.search(text)
     if match is None:
         raise AppcastError(f"{source} has no UpdateSigning.publicKey.")
-    key = match.group(1).strip()
+    return match.group(1).strip()
+
+
+def app_public_key(source: Path) -> str:
+    key = optional_app_public_key(source)
     if not key:
         raise AppcastError(
             f"UpdateSigning.publicKey in {source} is empty. Set it to the release key's public half "
@@ -268,7 +280,6 @@ def main(argv: list[str] | None = None) -> int:
                 ("--tag", args.tag),
                 ("--repo", args.repo),
                 ("--output", args.output),
-                ("--signing-key", args.signing_key),
                 ("--app-key-source", args.app_key_source),
             )
             if value is None

@@ -60,12 +60,18 @@ final class AppUpdateTests: XCTestCase {
         releaseKey.publicKey.rawRepresentation.base64EncodedString()
     }
 
-    func testTheShippedAppRefusesUpdatesWithoutItsOwnKey() {
-        let item = feedItem(version: "0.2.0", build: "2", sha256: Self.dmgBytesSHA256, signature: Self.opensslSignature)
-        XCTAssertTrue(UpdateSigning.isSigned(item, publicKey: Self.opensslPublicKey))
-        XCTAssertFalse(UpdateSigning.isSigned(item))
-        XCTAssertThrowsError(try UpdateSigning.verifySignature(of: item, publicKey: "")) { error in
-            XCTAssertEqual(error as? BrianClientError, BrianClientError(message: "This build of Brian has no update signing key."))
+    func testEmptyPublicKeyAllowsSHA256OnlyWhileInvalidKeyStillFails() {
+        let unsigned = feedItem(version: "0.2.0", build: "2", sha256: Self.dmgBytesSHA256, signature: "")
+        XCTAssertTrue(UpdateSigning.isSigned(unsigned, publicKey: ""))
+        XCTAssertNoThrow(try UpdateSigning.verifySignature(of: unsigned, publicKey: ""))
+
+        let missingHash = feedItem(version: "0.2.0", build: "2", sha256: "", signature: "")
+        XCTAssertFalse(UpdateSigning.isSigned(missingHash, publicKey: ""))
+
+        let signed = feedItem(version: "0.2.0", build: "2", sha256: Self.dmgBytesSHA256, signature: Self.opensslSignature)
+        XCTAssertTrue(UpdateSigning.isSigned(signed, publicKey: Self.opensslPublicKey))
+        XCTAssertThrowsError(try UpdateSigning.verifySignature(of: signed, publicKey: "not-a-valid-key")) { error in
+            XCTAssertEqual(error as? BrianClientError, BrianClientError(message: "This build of Brian has an invalid update signing key."))
         }
     }
 
@@ -173,8 +179,24 @@ final class AppUpdateTests: XCTestCase {
                 name
             )
         }
+        guard case .available(let unsignedAllowed) = try ReleaseFeed.decide(
+            data: feed([release("9.0.0", "9", signed: false)]),
+            currentVersion: "0.1.0",
+            currentBuild: "1",
+            systemVersion: "14.0",
+            publicKey: ""
+        ) else {
+            return XCTFail("expected SHA-256-only release to be offered when publicKey is empty")
+        }
+        XCTAssertEqual(unsignedAllowed.version, "9.0.0")
         XCTAssertEqual(
-            try ReleaseFeed.decide(data: feed([release("9.0.0", "9")]), currentVersion: "0.1.0", currentBuild: "1", systemVersion: "14.0", publicKey: ""),
+            try ReleaseFeed.decide(
+                data: feed([release("9.0.0", "9", sha256: "not-a-hash", signed: false)]),
+                currentVersion: "0.1.0",
+                currentBuild: "1",
+                systemVersion: "14.0",
+                publicKey: ""
+            ),
             .upToDate
         )
     }

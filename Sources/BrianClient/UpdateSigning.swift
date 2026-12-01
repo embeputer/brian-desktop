@@ -22,14 +22,19 @@ public enum UpdateSigning {
     }
 
     public static func verifySignature(of item: ReleaseFeedItem, publicKey: String = publicKey) throws {
+        guard isSHA256(item.sha256) else {
+            throw BrianClientError(message: "The release feed item is missing a valid SHA-256 hash.")
+        }
+        guard !publicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
         #if canImport(CryptoKit) || canImport(Crypto)
         guard let keyData = Data(base64Encoded: publicKey), keyData.count == 32,
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData)
         else {
-            throw BrianClientError(message: "This build of Brian has no update signing key.")
+            throw BrianClientError(message: "This build of Brian has an invalid update signing key.")
         }
-        guard isSHA256(item.sha256),
-              let signature = Data(base64Encoded: item.signature), signature.count == 64,
+        guard let signature = Data(base64Encoded: item.signature), signature.count == 64,
               key.isValidSignature(signature, for: message(version: item.version, build: item.build, sha256: item.sha256))
         else {
             throw BrianClientError(message: "The update is not signed with Brian's release key.")
