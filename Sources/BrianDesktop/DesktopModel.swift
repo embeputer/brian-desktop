@@ -409,13 +409,26 @@ final class DesktopModel: ObservableObject {
 
     func setNightlyDreamEnabled(_ enabled: Bool) {
         home.nightlyDreamEnabled = enabled
-        guard enabled, settings?.mode != .remote, !executablePath.isEmpty else { return }
-        let routinePrompt = "Nightly dream: review recent conversations and memory, distill durable facts into ~/.brian/memory, and write a concise morning briefing."
-        workbench.perform(
-            .routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true),
-            executablePath: executablePath,
-            workingDirectory: workingDirectory
-        )
+        guard settings?.mode != .remote, !executablePath.isEmpty else { return }
+        let prefix = "Nightly dream:"
+        let existing = workbench.routines.filter { $0.payload.hasPrefix(prefix) }
+        if enabled {
+            guard existing.isEmpty else { return }
+            let routinePrompt = "\(prefix) review recent conversations and memory, distill durable facts into ~/.brian/memory, and write a concise morning briefing."
+            workbench.perform(
+                .routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true),
+                executablePath: executablePath,
+                workingDirectory: workingDirectory
+            )
+        } else {
+            for routine in existing {
+                workbench.perform(
+                    .routinesRemove(id: routine.id),
+                    executablePath: executablePath,
+                    workingDirectory: workingDirectory
+                )
+            }
+        }
     }
 
     private func openRPC(executable: URL) {
