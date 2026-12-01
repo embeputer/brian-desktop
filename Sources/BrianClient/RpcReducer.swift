@@ -674,12 +674,9 @@ struct RpcReducer {
             let fallbackText = subBrianPayloadText(payload)
             tasks = tasks.map { task in
                 var updated = task
-                updated.status = isError ? .failed : .completed
-                if updated.output.isEmpty && !fallbackText.isEmpty {
-                    updated.output = fallbackText
-                }
-                if isError && updated.errorMessage == nil && !fallbackText.isEmpty {
-                    updated.errorMessage = fallbackText
+                updated.status = .failed
+                if updated.errorMessage == nil {
+                    updated.errorMessage = fallbackText.isEmpty ? "Run did not execute." : fallbackText
                 }
                 return updated
             }
@@ -690,7 +687,7 @@ struct RpcReducer {
             mode: mode,
             tasks: tasks,
             isComplete: isFinal,
-            isError: isError || tasks.contains { $0.status == .failed }
+            isError: isError || (isFinal && rawResults.isEmpty) || tasks.contains { $0.status == .failed }
         )
         upsertSubBrianRun(run)
 
