@@ -881,11 +881,8 @@ struct ContentView: View {
             .popover(isPresented: $showsSubBriansPopover, arrowEdge: .top) {
                 SubBriansPopoverView(
                     runs: model.snapshot.subBrianRuns,
-                    canLaunch: model.snapshot.canSend || model.snapshot.phase == .streaming,
+                    canLaunch: model.snapshot.canSend || (model.supportsStreamingSteer && model.snapshot.phase == .streaming),
                     onLaunchParallel: { tasks in
-                        showsSubBriansPopover = false
-                        destination = .chat
-                        brianTabMode = .chat
                         let lines = tasks.enumerated().map { idx, item in
                             "\(idx + 1). [\(item.agent)] \(item.task)"
                         }.joined(separator: "\n")
@@ -893,7 +890,10 @@ struct ContentView: View {
                         Run these tasks in parallel using the `subagent` tool (`tasks` array), then synthesize the results concisely:
                         \(lines)
                         """
-                        _ = model.send(prompt)
+                        guard model.send(prompt) else { return }
+                        showsSubBriansPopover = false
+                        destination = .chat
+                        brianTabMode = .chat
                         composerFocused = true
                     }
                 )
