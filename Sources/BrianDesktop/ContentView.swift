@@ -380,15 +380,16 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Spacer()
 
-                if model.snapshot.activeSubBrianCount > 0 {
+                if model.snapshot.activeSubBrianCount > 0 || showsTopBarSubBriansPopover {
+                    let activeCount = model.snapshot.activeSubBrianCount
                     Button {
                         showsTopBarSubBriansPopover.toggle()
                     } label: {
                         HStack(spacing: 5) {
-                            BrianMark(size: 13, state: .thinking)
-                            Text(model.snapshot.activeSubBrianCount == 1
-                                ? "1 Sub-Brian"
-                                : "\(model.snapshot.activeSubBrianCount) Sub-Brians")
+                            BrianMark(size: 13, state: activeCount > 0 ? .thinking : .idle)
+                            Text(activeCount == 0
+                                ? "Sub-Brians"
+                                : (activeCount == 1 ? "1 Sub-Brian" : "\(activeCount) Sub-Brians"))
                                 .font(BrianFont.ui(11.5, weight: .semibold))
                                 .foregroundStyle(BrianTheme.ink)
                         }
