@@ -19,8 +19,9 @@ if [ -d "$font_dir" ]; then
 fi
 chmod +x "$app/Contents/MacOS/BrianDesktop"
 
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
 if command -v codesign >/dev/null 2>&1; then
-	codesign --force --sign - "$app"
+	codesign --force --sign - --identifier "$bundle_id" -r="designated => identifier \"$bundle_id\"" "$app"
 fi
 
 echo "Built $app"

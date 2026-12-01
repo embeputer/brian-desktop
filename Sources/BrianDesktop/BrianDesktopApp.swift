@@ -77,6 +77,22 @@ private struct GeneralSettingsView: View {
                     .disabled(model.launchStep != .ready)
                 }
             }
+            Section("Permissions") {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Accessibility & Screen Recording")
+                            .font(.headline)
+                        Text("Clears stale macOS permission entries for Brian and opens System Settings so you can re-enable them cleanly.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Reset & Re-grant…") {
+                        resetMacPermissions()
+                    }
+                }
+            }
             Section("Reset") {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -95,7 +111,7 @@ private struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 250)
+        .frame(width: 440, height: 340)
         .alert("Reset Brian Desktop?", isPresented: $confirmReset) {
             Button("Cancel", role: .cancel) {}
             Button("Reset Brian Desktop", role: .destructive) {
@@ -103,6 +119,20 @@ private struct GeneralSettingsView: View {
             }
         } message: {
             Text("This resets Brian Desktop's saved connection, pins, goals, projects, appearance, and blob settings, and returns to first-launch setup. Your ~/.brian data on disk will stay intact.")
+        }
+    }
+
+    private func resetMacPermissions() {
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.brian.desktop"
+        for service in ["Accessibility", "ScreenCapture"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            process.arguments = ["reset", service, bundleID]
+            try? process.run()
+            process.waitUntilExit()
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
         }
     }
 }
