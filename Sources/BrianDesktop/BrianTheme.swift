@@ -475,11 +475,50 @@ struct MarkdownText: View {
     }
 
     private static func splitTableRow(_ trimmed: String) -> [String] {
-        var s = trimmed
-        if s.hasPrefix("|") { s.removeFirst() }
-        if s.hasSuffix("|") { s.removeLast() }
-        return s.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var cells: [String] = []
+        var current = ""
+        var escaping = false
+        let chars = Array(trimmed)
+        var start = 0
+        var end = chars.count
+        if start < end && chars[start] == "|" {
+            start += 1
+        }
+        if start < end && chars[end - 1] == "|" {
+            var backslashes = 0
+            var idx = end - 2
+            while idx >= start && chars[idx] == "\\" {
+                backslashes += 1
+                idx -= 1
+            }
+            if backslashes.isMultiple(of: 2) {
+                end -= 1
+            }
+        }
+        for idx in start..<end {
+            let ch = chars[idx]
+            if escaping {
+                if ch == "|" {
+                    current.append("|")
+                } else {
+                    current.append("\\")
+                    current.append(ch)
+                }
+                escaping = false
+            } else if ch == "\\" {
+                escaping = true
+            } else if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        if escaping {
+            current.append("\\")
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 }
 
