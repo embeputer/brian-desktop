@@ -369,7 +369,7 @@ struct ContentView: View {
     }
 
     private var canvasTopBar: some View {
-        HStack(spacing: 8) {
+        ZStack {
             if destination == .chat && model.activeProjectID == nil {
                 BrianSegmentedControl(
                     options: BrianHomeTab.allCases,
@@ -387,32 +387,33 @@ struct ContentView: View {
                 }
             }
 
-            Spacer()
+            HStack(spacing: 8) {
+                Spacer()
 
-            if quickChat.isEnabled {
-                SubtleIconButton(icon: .quickChat, label: "Quick chat") {
-                    quickChat.show()
+                if quickChat.isEnabled {
+                    SubtleIconButton(icon: .quickChat, label: "Quick chat") {
+                        quickChat.show()
+                    }
+                }
+
+                Button {
+                    showsBlobPicker.toggle()
+                } label: {
+                    BrianMark(size: 22, state: brianBlobState)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Customize Brian's look")
+                .accessibilityLabel("Customize Brian")
+                .popover(isPresented: $showsBlobPicker, arrowEdge: .bottom) {
+                    BrianBlobPickerView()
                 }
             }
-
-            Button {
-                showsBlobPicker.toggle()
-            } label: {
-                BrianMark(size: 22, state: brianBlobState)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Customize Brian's look")
-            .accessibilityLabel("Customize Brian")
-            .popover(isPresented: $showsBlobPicker, arrowEdge: .bottom) {
-                BrianBlobPickerView()
-            }
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 16)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Connection Popover
