@@ -2,6 +2,7 @@
 .swiftpm/
 Package.resolved
 Brian.app
+Brian.app.zip
 Brian.dmg
 appcast.json
 __pycache__/
