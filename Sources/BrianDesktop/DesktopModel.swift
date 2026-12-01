@@ -55,7 +55,7 @@ final class DesktopModel: ObservableObject {
             self?.home.importNightlyDreamRuns(catalog.routineRuns, routines: catalog.routines)
         }
         workbench.onSkillsChanged = { [weak self] in
-            guard let self, self.settings?.mode != .remote, !self.executablePath.isEmpty, !self.snapshot.isStreaming else { return }
+            guard let self, self.settings?.mode != .remote, !self.executablePath.isEmpty, self.snapshot.phase != .streaming else { return }
             self.openRPC(executable: URL(fileURLWithPath: self.executablePath))
         }
     }
