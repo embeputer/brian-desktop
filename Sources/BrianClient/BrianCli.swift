@@ -219,7 +219,7 @@ public enum BrianCliCommand: Equatable, Sendable {
     case skillList
     case skillShow(name: String)
     case skillAdd(source: String, force: Bool)
-    case skillNew(name: String, description: String)
+    case skillNew(name: String, description: String, instructions: String? = nil)
     case skillRemove(name: String)
     case memoryList(folder: String?)
     case memorySearch(text: String)
@@ -269,9 +269,13 @@ public enum BrianCli {
         case .skillAdd(let source, let force):
             let path = try required(source, label: "a skill file or directory")
             return ["skill", "add", path] + (force ? ["--force"] : [])
-        case .skillNew(let name, let description):
+        case .skillNew(let name, let description, let instructions):
             let text = try required(description, label: "a description")
-            return ["skill", "new", try skillName(name), "--description", text]
+            var args = ["skill", "new", try skillName(name), "--description", text]
+            if let body = nonEmpty(instructions) {
+                args.append(contentsOf: ["--instructions", body])
+            }
+            return args
         case .skillRemove(let name):
             return ["skill", "remove", try skillName(name)]
         case .memoryList(let folder):

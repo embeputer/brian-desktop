@@ -140,7 +140,7 @@ final class ConversationalSetupState: ObservableObject {
             step = .provider
             messages.append(ConversationalSetupMessage(
                 role: .brian,
-                text: "Next, let's connect an AI provider. You can sign in with Grok (xAI) or ChatGPT Codex via OAuth, or connect another provider in Terminal."
+                text: "Next, let's connect an AI provider. You can sign in with Grok (xAI) or ChatGPT Codex via OAuth, or connect another provider / API key below."
             ))
         case .provider, .wake, .applying, .finished, .failed:
             break

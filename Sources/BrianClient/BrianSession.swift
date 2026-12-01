@@ -30,7 +30,11 @@ public final class BrianSession {
             workingDirectory: nil,
             extraEnvironment: [:]
         )
-        self.init(configuration: placeholder, transport: RemoteRpcTransport(endpoint: remoteEndpoint))
+        let transport = RemoteRpcTransport(endpoint: remoteEndpoint)
+        self.init(configuration: placeholder, transport: transport)
+        transport.onReconnect = { [weak self] in
+            try? self?.refreshCapabilities()
+        }
     }
 
     deinit {

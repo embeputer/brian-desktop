@@ -50,7 +50,7 @@ final class AgentWorkbench: ObservableObject {
             let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
             var commandNotice: String?
             do {
-                let output = try client.run(.skillNew(name: id, description: description))
+                let output = try client.run(.skillNew(name: id, description: description, instructions: instructions))
                 commandNotice = Self.describe(output)
             } catch {
                 commandNotice = error.localizedDescription

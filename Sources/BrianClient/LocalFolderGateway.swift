@@ -295,7 +295,10 @@ public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchec
                     let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                     guard values?.isRegularFile == true, (values?.fileSize ?? 0) <= 512 * 1024 else { continue }
                     guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
-                    let rel = url.path.hasPrefix(rootPath + "/") ? String(url.path.dropFirst(rootPath.count + 1)) : url.lastPathComponent
+                    let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
+                    let rel = resolvedURL.path.hasPrefix(rootPath + "/")
+                        ? String(resolvedURL.path.dropFirst(rootPath.count + 1))
+                        : resolvedURL.lastPathComponent
                     for (idx, line) in content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
                         if line.localizedCaseInsensitiveContains(query) {
                             matches.append("\(rel):\(idx + 1): \(line.prefix(200))")

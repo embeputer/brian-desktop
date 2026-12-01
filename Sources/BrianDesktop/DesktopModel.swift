@@ -24,6 +24,7 @@ final class DesktopModel: ObservableObject {
     let goals = GoalsStore()
     let home = HomePinboardStore()
 
+    private static let sharedLocalFolderKey = "brian.sharedLocalFolderPath"
     private let store: ConnectionSettingsStore
     private let projectsStore: ProjectsStore
     private var dismissedConversationalSetup = false
@@ -54,6 +55,11 @@ final class DesktopModel: ObservableObject {
             executablePath = saved.executablePath
             remoteAddress = saved.remoteAddress
             remoteToken = saved.remoteToken
+        }
+        if let savedFolder = UserDefaults.standard.string(forKey: Self.sharedLocalFolderKey),
+           !savedFolder.isEmpty,
+           FileManager.default.fileExists(atPath: savedFolder) {
+            sharedLocalFolder = URL(fileURLWithPath: savedFolder)
         }
         workbench.onCatalogLoaded = { [weak self] catalog in
             self?.home.importNightlyDreamRuns(catalog.routineRuns, routines: catalog.routines)
@@ -397,6 +403,7 @@ final class DesktopModel: ObservableObject {
     func pickLocalFolder(_ directory: URL) {
         let normalized = directory.standardizedFileURL
         sharedLocalFolder = normalized
+        UserDefaults.standard.set(normalized.path, forKey: Self.sharedLocalFolderKey)
         if settings?.mode == .remote {
             folderGateway?.stop()
             folderGateway = nil
@@ -415,6 +422,7 @@ final class DesktopModel: ObservableObject {
         folderGateway?.stop()
         folderGateway = nil
         sharedLocalFolder = nil
+        UserDefaults.standard.removeObject(forKey: Self.sharedLocalFolderKey)
         if settings?.mode != .remote {
             activeProjectID = nil
             switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
@@ -566,6 +574,8 @@ final class DesktopModel: ObservableObject {
         defaults.removeObject(forKey: QuickChatController.voiceKey)
         defaults.removeObject(forKey: QuickChatController.speakKey)
         defaults.removeObject(forKey: QuickChatController.screenshotKey)
+        defaults.removeObject(forKey: Self.sharedLocalFolderKey)
+        sharedLocalFolder = nil
         settings = nil
         welcomeSeen = false
         isBusy = false
@@ -656,6 +666,11 @@ final class DesktopModel: ObservableObject {
     private func openServe(_ endpoint: ServeEndpoint) {
         stopSessions()
         workbench.remoteEndpoint = endpoint
+        if let folder = sharedLocalFolder, FileManager.default.fileExists(atPath: folder.path) {
+            let gateway = LocalFolderGateway(endpoint: endpoint, rootURL: folder)
+            gateway.start()
+            folderGateway = gateway
+        }
         let session = ServeSession(endpoint: endpoint)
         session.onChange = { [weak self] snapshot in
             self?.publish(snapshot)

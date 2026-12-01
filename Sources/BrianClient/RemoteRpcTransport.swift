@@ -3,13 +3,19 @@ import Foundation
 /// Bridges `BrianSession` to a remote `brian serve` instance over:
 /// - `GET  /v1/rpc/events`  (Server-Sent Events streaming JSON-RPC stdout/stderr lines)
 /// - `POST /v1/rpc/command` (authenticated JSON-RPC command lines)
+///
+/// Guarantees that outbound commands wait until the SSE stream is actually
+/// subscribed (HTTP 200) so startup `get_state`/`get_available_models` responses
+/// are never dropped, and automatically reconnects if the stream drops.
 final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, @unchecked Sendable {
     var onStdout: ((Data) -> Void)?
     var onStderr: ((Data) -> Void)?
     var onExit: ((Int32) -> Void)?
+    var onReconnect: (() -> Void)?
 
     private let endpoint: ServeEndpoint
     private let lock = NSLock()
+    private let connectedCondition = NSCondition()
     private let writeQueue = DispatchQueue(label: "brian.remote.rpc.write")
     private var sseSession: URLSession?
     private var sseTask: URLSessionDataTask?
@@ -18,6 +24,9 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
     private var currentEvent: String?
     private var didStart = false
     private var stopped = false
+    private var isConnected = false
+    private var hasEverConnected = false
+    private var reconnectAttempt = 0
 
     init(endpoint: ServeEndpoint) {
         self.endpoint = endpoint
@@ -45,16 +54,50 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
         config.timeoutIntervalForRequest = 3600
         config.timeoutIntervalForResource = 0
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        lock.lock()
+        sseSession = session
+        lock.unlock()
+        openStream(using: session)
+    }
+
+    private func openStream(using session: URLSession) {
         var request = URLRequest(url: endpoint.url(path: "/v1/rpc/events"))
         request.httpMethod = "GET"
         request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let task = session.dataTask(with: request)
         lock.lock()
-        sseSession = session
+        guard !stopped else {
+            lock.unlock()
+            return
+        }
         sseTask = task
+        lineBuffer.removeAll(keepingCapacity: true)
+        currentEvent = nil
         lock.unlock()
         task.resume()
+    }
+
+    private func setConnected(_ connected: Bool) {
+        connectedCondition.lock()
+        isConnected = connected
+        if connected {
+            connectedCondition.broadcast()
+        }
+        connectedCondition.unlock()
+    }
+
+    private func waitUntilConnected(timeout: TimeInterval) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        connectedCondition.lock()
+        defer { connectedCondition.unlock() }
+        while !isConnected {
+            if lock.sync(operation: { stopped }) { return false }
+            if !connectedCondition.wait(until: deadline) {
+                return isConnected
+            }
+        }
+        return true
     }
 
     func write(_ data: Data) throws {
@@ -74,6 +117,12 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
 
         writeQueue.async { [weak self] in
             guard let self else { return }
+            guard self.waitUntilConnected(timeout: 15) else {
+                if !self.lock.sync(operation: { self.stopped }) {
+                    self.onStderr?(Data("Timed out waiting for remote RPC event stream.\n".utf8))
+                }
+                return
+            }
             for line in lines {
                 if self.lock.sync(operation: { self.stopped }) { return }
                 var request = URLRequest(url: self.endpoint.url(path: "/v1/rpc/command"))
@@ -115,6 +164,10 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
             sseSession = nil
             return (t, s)
         }
+        connectedCondition.lock()
+        isConnected = false
+        connectedCondition.broadcast()
+        connectedCondition.unlock()
         task?.cancel()
         session?.invalidateAndCancel()
         commandSession.invalidateAndCancel()
@@ -133,11 +186,21 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
             completionHandler(.cancel)
             return
         }
+        let wasReconnect = lock.sync { () -> Bool in
+            let prev = hasEverConnected
+            hasEverConnected = true
+            reconnectAttempt = 0
+            return prev
+        }
+        setConnected(true)
         completionHandler(.allow)
+        if wasReconnect {
+            onReconnect?()
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        var emitted: [(isStderr: Bool, payload: Data)] = []
+        var emitted: [(event: String?, payload: Data)] = []
         lock.sync {
             guard !stopped else { return }
             lineBuffer.append(data)
@@ -164,13 +227,14 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
                     if payload.hasPrefix(" ") {
                         payload.removeFirst()
                     }
-                    let isStderr = (currentEvent == "stderr")
-                    emitted.append((isStderr, Data((payload + "\n").utf8)))
+                    emitted.append((currentEvent, Data((payload + "\n").utf8)))
                 }
             }
         }
         for item in emitted {
-            if item.isStderr {
+            if item.event == "rpc_restarted" {
+                onReconnect?()
+            } else if item.event == "stderr" {
                 onStderr?(item.payload)
             } else {
                 onStdout?(item.payload)
@@ -179,16 +243,19 @@ final class RemoteRpcTransport: NSObject, RpcTransport, URLSessionDataDelegate, 
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let shouldNotify = lock.sync { () -> Bool in
-            if stopped { return false }
-            stopped = true
-            return true
+        setConnected(false)
+        let (shouldReconnect, delay, activeSession) = lock.sync { () -> (Bool, TimeInterval, URLSession?) in
+            if stopped { return (false, 0, nil) }
+            sseTask = nil
+            reconnectAttempt += 1
+            let backoff = min(5.0, 1.5 * Double(reconnectAttempt))
+            return (true, backoff, sseSession)
         }
-        if shouldNotify {
-            if let error {
-                onStderr?(Data((error.localizedDescription + "\n").utf8))
-            }
-            onExit?(1)
+        guard shouldReconnect, let activeSession else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            if self.lock.sync(operation: { self.stopped }) { return }
+            self.openStream(using: activeSession)
         }
     }
 }
