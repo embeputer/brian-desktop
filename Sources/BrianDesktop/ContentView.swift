@@ -15,12 +15,12 @@ struct ContentView: View {
     @ObservedObject private var blobStore = BrianBlobStore.shared
     @EnvironmentObject private var quickChat: QuickChatController
     @Environment(\.openWindow) private var openWindow
-    @State private var showsSidebar = true
     @State private var destination: WorkspaceDestination = .chat
     @State private var brianTabMode: BrianHomeTab = BrianHomeTabPersistence.resolveInitialTab()
     @State private var selectedPin: HomePin?
     @State private var showsConnectionPopover = false
     @State private var showsBlobPicker = false
+    @State private var showsProjectsPopover = false
     @State private var showsStderrPopover = false
     @State private var showsNewProjectSheet = false
     @EnvironmentObject private var updates: UpdateController
@@ -141,250 +141,137 @@ struct ContentView: View {
         CGFloat(AppearancePreference.appliedBlur(solid: solidWindow, blur: blur))
     }
 
-    // MARK: - Split Workspace (Frosted Sidebar + Crisp White Canvas)
+    // MARK: - Full-Bleed Workspace (No Sidebar — Floating Icon Pill Navigation)
 
     private var workspace: some View {
-        HStack(spacing: 0) {
-            if showsSidebar {
-                sidebar
-                    .frame(width: 228)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-
-                Rectangle()
-                    .fill(BrianTheme.border)
-                    .frame(width: 1)
-                    .ignoresSafeArea()
-            }
-
-            mainCanvas
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(BrianTheme.canvas.ignoresSafeArea())
-        }
+        mainCanvas
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(BrianTheme.canvas.ignoresSafeArea())
     }
 
-    // MARK: - Left Frosted Sidebar
+    // MARK: - Floating Navigation Pill
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Top bar aligned with macOS traffic lights
-            HStack(spacing: 6) {
-                SubtleIconButton(icon: .sidebar, label: "Hide sidebar") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showsSidebar = false
-                    }
+    private var floatingNavPill: some View {
+        HStack(spacing: 4) {
+            navPillBlobButton
+            NavPillIconButton(
+                icon: .memory,
+                label: "Memory",
+                selected: destination == .section(.memory)
+            ) { destination = .section(.memory) }
+            NavPillIconButton(
+                icon: .goals,
+                label: "Goals",
+                selected: destination == .goals
+            ) { destination = .goals }
+            NavPillIconButton(
+                icon: .routines,
+                label: "Routines",
+                selected: destination == .section(.routines)
+            ) { destination = .section(.routines) }
+            NavPillIconButton(
+                icon: .integrations,
+                label: "Integrations",
+                selected: destination == .integrations
+            ) { destination = .integrations }
+
+            if model.settings?.mode != .remote {
+                NavPillIconButton(
+                    icon: .folder,
+                    label: "Projects",
+                    selected: destination == .chat && model.activeProjectID != nil
+                ) {
+                    showsProjectsPopover.toggle()
                 }
+                .popover(isPresented: $showsProjectsPopover, arrowEdge: .top) {
+                    projectsPopover
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(BrianTheme.elevated, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(BrianTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+    }
+
+    private var navPillBlobButton: some View {
+        let homeActive = destination == .chat && model.activeProjectID == nil
+        return Button {
+            destination = .chat
+            model.selectHome()
+            composerFocused = true
+        } label: {
+            BrianMark(size: 19, state: brianBlobState)
+                .frame(width: 34, height: 34)
+                .background(
+                    homeActive ? BrianTheme.accent.opacity(0.14) : Color.clear,
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(blobStore.displayName)
+        .accessibilityLabel(blobStore.displayName)
+    }
+
+    private var projectsPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Projects")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(BrianTheme.ink)
                 Spacer()
-                if quickChat.isEnabled {
-                    SubtleIconButton(icon: .quickChat, label: "Quick chat") {
-                        quickChat.show()
+                Button {
+                    showsProjectsPopover = false
+                    showsNewProjectSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        BrianIcon(kind: .plus, size: 11.5, strokeWidth: 1.9)
+                        Text("New")
+                            .font(.system(size: 11.5, weight: .medium))
                     }
+                    .foregroundStyle(BrianTheme.accent)
                 }
+                .buttonStyle(.plain)
             }
-            .frame(height: 28)
-            .padding(.leading, 76)
-            .padding(.trailing, 10)
-            .padding(.top, 2)
-            .padding(.bottom, 10)
 
-            // Primary continuous "Brian" personal stream
-            Button {
-                destination = .chat
-                model.selectHome()
-                composerFocused = true
-            } label: {
-                let homeActive = destination == .chat && model.activeProjectID == nil
-                HStack(spacing: 9) {
-                    BrianMark(size: 20, state: brianBlobState)
-                    Text(blobStore.displayName)
-                        .font(.system(size: 13.5, weight: homeActive ? .semibold : .medium))
-                        .foregroundStyle(BrianTheme.ink)
-                    Spacer()
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
-                .background {
-                    if homeActive {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(BrianTheme.elevated)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(BrianTheme.border, lineWidth: 0.75)
-                            )
-                            .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
-                    } else {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(BrianTheme.hoverFill.opacity(0.6))
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-
-            // Navigation items mapped to Brian's native features
-            ScrollView {
+            if model.projects.isEmpty {
+                Text("No projects yet. Create one to give Brian a dedicated folder and thread.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    SidebarNavRow(
-                        title: "Memory",
-                        icon: .memory,
-                        selected: destination == .section(.memory)
-                    ) { destination = .section(.memory) }
-
-                    SidebarNavRow(
-                        title: "Goals",
-                        icon: .goals,
-                        selected: destination == .goals
-                    ) { destination = .goals }
-
-                    SidebarNavRow(
-                        title: "Routines",
-                        icon: .routines,
-                        selected: destination == .section(.routines)
-                    ) { destination = .section(.routines) }
-
-                    SidebarNavRow(
-                        title: "Integrations",
-                        icon: .integrations,
-                        selected: destination == .integrations
-                    ) { destination = .integrations }
-
-                    // Focused Projects (each backed by its own folder + continuous session)
-                    if model.settings?.mode != .remote {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Projects")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(BrianTheme.secondaryInk)
-                                Spacer()
-                                Button {
-                                    showsNewProjectSheet = true
-                                } label: {
-                                    BrianIcon(kind: .plus, size: 12.5, strokeWidth: 1.8)
-                                        .foregroundStyle(BrianTheme.secondaryInk)
-                                        .frame(width: 22, height: 22)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help("New project")
-                                .accessibilityLabel("New project")
+                    ForEach(model.projects) { project in
+                        SidebarProjectRow(
+                            project: project,
+                            selected: destination == .chat && model.activeProjectID == project.id,
+                            onSelect: {
+                                showsProjectsPopover = false
+                                destination = .chat
+                                model.selectProject(project.id)
+                                composerFocused = true
+                            },
+                            onRename: { newName in
+                                model.renameProject(project.id, name: newName)
+                            },
+                            onReveal: {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.directoryPath)])
+                            },
+                            onRemove: {
+                                model.removeProject(project.id)
                             }
-                            .padding(.leading, 10)
-                            .padding(.trailing, 4)
-                            .padding(.top, 16)
-                            .padding(.bottom, 2)
-
-                            if model.projects.isEmpty {
-                                Button {
-                                    showsNewProjectSheet = true
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        BrianIcon(kind: .folder, size: 13.5, strokeWidth: 1.55)
-                                            .foregroundStyle(BrianTheme.secondaryInk)
-                                        Text("Create a project…")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(BrianTheme.secondaryInk)
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                ForEach(model.projects) { project in
-                                    SidebarProjectRow(
-                                        project: project,
-                                        selected: destination == .chat && model.activeProjectID == project.id,
-                                        onSelect: {
-                                            destination = .chat
-                                            model.selectProject(project.id)
-                                            composerFocused = true
-                                        },
-                                        onRename: { newName in
-                                            model.renameProject(project.id, name: newName)
-                                        },
-                                        onReveal: {
-                                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.directoryPath)])
-                                        },
-                                        onRemove: {
-                                            model.removeProject(project.id)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 12)
-            }
-
-            // Pinned sidebar footer (connection status + Quick Chat launcher)
-            Rectangle()
-                .fill(BrianTheme.border)
-                .frame(height: 1)
-
-            HStack(spacing: 8) {
-                Button {
-                    showsBlobPicker.toggle()
-                } label: {
-                    BrianMark(size: 24, state: brianBlobState)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Customize Brian's look")
-                .accessibilityLabel("Customize Brian")
-                .popover(isPresented: $showsBlobPicker, arrowEdge: .top) {
-                    BrianBlobPickerView()
-                }
-
-                Button {
-                    showsConnectionPopover.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 5) {
-                                Text(blobStore.displayName)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(BrianTheme.ink)
-                                Circle()
-                                    .fill(statusColor)
-                                    .frame(width: 6, height: 6)
-                            }
-                            Text(model.settings?.mode == .remote ? (model.isUsingRemoteRpc ? "Remote RPC" : "Remote") : "Local RPC")
-                                .font(.system(size: 11))
-                                .foregroundStyle(BrianTheme.secondaryInk)
-                        }
-                        BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
-                            .foregroundStyle(BrianTheme.secondaryInk)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showsConnectionPopover, arrowEdge: .top) {
-                    connectionPopover
-                }
-
-                Spacer()
-
-                if quickChat.isEnabled {
-                    SubtleIconButton(icon: .windowFloat, label: "Open Quick chat") {
-                        quickChat.show()
+                        )
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(BrianTheme.sidebarTint)
-            }
-            .ignoresSafeArea()
-        }
+        .padding(12)
+        .frame(width: 240)
     }
 
     private var hasConversation: Bool {
@@ -406,9 +293,7 @@ struct ContentView: View {
     @ViewBuilder
     private var mainCanvas: some View {
         VStack(spacing: 0) {
-            if !showsSidebar || destination != .chat || model.activeProjectID == nil || !model.snapshot.messages.isEmpty {
-                canvasTopBar
-            }
+            canvasTopBar
 
             switch destination {
             case .chat:
@@ -448,10 +333,22 @@ struct ContentView: View {
                         composerFocused = true
                     }
                 )
+                .safeAreaInset(edge: .bottom) {
+                    floatingNavPill
+                        .padding(.bottom, 16)
+                }
             case .integrations:
                 IntegrationsPage(model: model, workbench: model.workbench)
+                    .safeAreaInset(edge: .bottom) {
+                        floatingNavPill
+                            .padding(.bottom, 16)
+                    }
             case .section(let section):
                 AgentSectionPage(model: model, workbench: model.workbench, section: section)
+                    .safeAreaInset(edge: .bottom) {
+                        floatingNavPill
+                            .padding(.bottom, 16)
+                    }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: destination)
@@ -460,30 +357,46 @@ struct ContentView: View {
 
     private var canvasTopBar: some View {
         HStack(spacing: 8) {
-            if !showsSidebar {
-                SubtleIconButton(icon: .sidebar, label: "Show sidebar") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showsSidebar = true
-                    }
-                }
-            }
-
             if destination == .chat && model.activeProjectID == nil {
                 BrianSegmentedControl(
                     options: BrianHomeTab.allCases,
                     label: { $0.rawValue },
                     selection: $brianTabMode
                 )
-            } else if destination == .chat && !model.snapshot.messages.isEmpty {
-                Text(sessionTitle)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(BrianTheme.ink)
-                    .lineLimit(1)
+            } else if destination == .chat, let project = model.activeProject {
+                HStack(spacing: 6) {
+                    BrianIcon(kind: .folder, size: 13, strokeWidth: 1.65)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    Text(project.name)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
+
+            if quickChat.isEnabled {
+                SubtleIconButton(icon: .quickChat, label: "Quick chat") {
+                    quickChat.show()
+                }
+            }
+
+            Button {
+                showsBlobPicker.toggle()
+            } label: {
+                BrianMark(size: 22, state: brianBlobState)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Customize Brian's look")
+            .accessibilityLabel("Customize Brian")
+            .popover(isPresented: $showsBlobPicker, arrowEdge: .bottom) {
+                BrianBlobPickerView()
+            }
         }
-        .padding(.leading, showsSidebar ? 20 : 78)
+        .padding(.leading, 78)
         .padding(.trailing, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
@@ -584,8 +497,15 @@ struct ContentView: View {
                         }
                     }
                     slashPopover
-                    composerCard(placeholder: "How can I help you today?")
-                    composerFooterRow
+                    HStack(alignment: .bottom, spacing: 10) {
+                        floatingNavPill
+                            .padding(.bottom, 22)
+                        VStack(spacing: 8) {
+                            composerCard(placeholder: "How can I help you today?")
+                            composerFooterRow
+                        }
+                        .frame(maxWidth: 620)
+                    }
                     if let hint = emptyStatusHint {
                         HStack(spacing: 8) {
                             Text(hint)
@@ -656,13 +576,20 @@ struct ContentView: View {
                 }
             }
             slashPopover
-            composerCard(placeholder: "Reply to Brian…")
-            composerFooterRow
+            HStack(alignment: .bottom, spacing: 10) {
+                floatingNavPill
+                    .padding(.bottom, 22)
+                VStack(spacing: 8) {
+                    composerCard(placeholder: "Reply to Brian…")
+                    composerFooterRow
+                }
+                .frame(maxWidth: 620)
+            }
         }
-        .frame(maxWidth: 680)
-        .padding(.horizontal, 32)
+        .frame(maxWidth: 920)
+        .padding(.horizontal, 24)
         .padding(.top, 6)
-        .padding(.bottom, 16)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
     }
 
@@ -1574,6 +1501,33 @@ private struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private struct NavPillIconButton: View {
+    let icon: BrianIcon.Kind
+    let label: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            BrianIcon(kind: icon, size: 15.5, strokeWidth: selected ? 1.9 : 1.6)
+                .foregroundStyle(selected ? BrianTheme.accent : (hovering ? BrianTheme.ink : BrianTheme.secondaryInk))
+                .frame(width: 34, height: 34)
+                .background(
+                    selected
+                        ? BrianTheme.accent.opacity(0.14)
+                        : (hovering ? BrianTheme.hoverFill : Color.clear),
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .onHover { hovering = $0 }
     }
 }
 
