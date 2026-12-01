@@ -115,6 +115,18 @@ else
 	printf 'Brian %s\n' "${tag#v}" >"$notes_file"
 fi
 
+if [[ "$event" == "workflow_dispatch" ]]; then
+	existing_sha="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null || true)"
+	if [[ -n "$existing_sha" ]]; then
+		# Dereference annotated tags to their commit SHA if needed.
+		commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null || echo "$existing_sha")"
+		if [[ "$commit_sha" != "${GITHUB_SHA:-}" ]]; then
+			echo "Tag ${tag} already points to ${commit_sha}, not ${GITHUB_SHA:-unset}. Choose a new release_tag." >&2
+			exit 1
+		fi
+	fi
+fi
+
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
 	gh release upload "$tag" "$dmg" "$appcast" --repo "$repo" --clobber
 	gh release edit "$tag" --repo "$repo" --latest --draft=false --notes-file "$notes_file"
