@@ -857,6 +857,9 @@ struct ContentView: View {
                     .foregroundStyle(BrianTheme.secondaryInk)
             }
             .buttonStyle(.plain)
+            .popover(isPresented: $showsConnectionPopover, arrowEdge: .top) {
+                connectionPopover
+            }
         }
         .padding(.horizontal, 10)
     }
