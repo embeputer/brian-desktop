@@ -36,7 +36,7 @@ elif [[ "$event" == "workflow_dispatch" ]]; then
 	if [[ -n "${BRIAN_RELEASE_TAG:-}" ]]; then
 		tag="$BRIAN_RELEASE_TAG"
 	else
-		version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+		version="$(python3 -c 'import plistlib, sys; print(plistlib.loads(open(sys.argv[1], "rb").read()).get("CFBundleShortVersionString", ""))' "$plist")"
 		tag="v${version}"
 	fi
 	if [[ "$tag" != v* ]]; then
@@ -116,14 +116,23 @@ else
 fi
 
 if [[ "$event" == "workflow_dispatch" ]]; then
-	existing_sha="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null || true)"
-	if [[ -n "$existing_sha" ]]; then
+	if tag_resp="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>&1)"; then
+		if [[ ! "$tag_resp" =~ ^[0-9a-f]{40}$ ]]; then
+			echo "Unexpected tag ref response for ${tag}: ${tag_resp}" >&2
+			exit 1
+		fi
+		existing_sha="$tag_resp"
 		# Dereference annotated tags to their commit SHA if needed.
-		commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null || echo "$existing_sha")"
+		if ! commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null)" || [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
+			commit_sha="$existing_sha"
+		fi
 		if [[ "$commit_sha" != "${GITHUB_SHA:-}" ]]; then
 			echo "Tag ${tag} already points to ${commit_sha}, not ${GITHUB_SHA:-unset}. Choose a new release_tag." >&2
 			exit 1
 		fi
+	elif [[ "$tag_resp" != *"404"* && "$tag_resp" != *"Not Found"* ]]; then
+		echo "Could not verify tag ${tag}: ${tag_resp}" >&2
+		exit 1
 	fi
 fi
 

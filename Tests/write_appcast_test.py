@@ -390,6 +390,34 @@ class PublishReleaseTests(unittest.TestCase):
             self.assertIn("GH_TOKEN", result.stderr)
             self.assertEqual(tree.commands(), [])
 
+    def test_workflow_dispatch_creates_release_when_tag_ref_returns_404_json(self) -> None:
+        with self._release_tree(version="0.2.0", build="2") as tree:
+            sha = "97bf92337d4f0000aaaa604f15cd1f6fb4f307a4"
+            result = tree.run(
+                GITHUB_EVENT_NAME="workflow_dispatch",
+                GITHUB_REF="refs/heads/main",
+                GITHUB_REF_NAME="main",
+                GITHUB_SHA=sha,
+                FAKE_GH_TAG_SHA="404",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            create = tree.invocation("create")
+            self.assertIn("--target", create)
+            self.assertIn(sha, create)
+
+    def test_workflow_dispatch_refuses_tag_pointing_to_other_commit(self) -> None:
+        with self._release_tree(version="0.2.0", build="2") as tree:
+            result = tree.run(
+                GITHUB_EVENT_NAME="workflow_dispatch",
+                GITHUB_REF="refs/heads/main",
+                GITHUB_REF_NAME="main",
+                GITHUB_SHA="97bf92337d4f0000aaaa604f15cd1f6fb4f307a4",
+                FAKE_GH_TAG_SHA="1111111111111111111111111111111111111111",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("already points to 1111111111111111111111111111111111111111", result.stderr)
+            self.assertNotIn("create", tree.commands())
+
     def test_unsigned_release_publishes_when_app_key_is_empty(self) -> None:
         with self._release_tree(version="0.2.0", build="2") as tree:
             source = tree.root / "Sources" / "BrianClient" / "UpdateSigning.swift"
@@ -661,6 +689,17 @@ _FAKE_GH = textwrap.dedent(
         sys.exit(1)
     command = args[0]
     if command == "api":
+        endpoint = next((a for a in args[1:] if a.startswith("/repos/")), "")
+        if "/git/ref/tags/" in endpoint:
+            tag_sha = os.environ.get("FAKE_GH_TAG_SHA", "404")
+            if tag_sha == "404":
+                json.dump({"message": "Not Found", "status": "404"}, sys.stdout)
+                sys.stdout.write("\\n")
+                sys.exit(1)
+            sys.stdout.write(tag_sha + "\\n")
+            sys.exit(0)
+        if "/git/tags/" in endpoint:
+            sys.exit(1)
         if os.environ.get("FAKE_GH_API_FAIL") == "1":
             sys.exit(1)
         json.dump({"name": "release", "body": os.environ.get("FAKE_GH_NOTES", "")}, sys.stdout)
