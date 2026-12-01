@@ -88,7 +88,7 @@ struct QuickChatView: View {
                     detail: listening ? controller.voice.transcript : model.snapshot.statusLine,
                     listeningLevel: listening ? Double(controller.voice.level) : nil,
                     startedAt: controller.workStartedAt,
-                    onStop: listening ? nil : { controller.stopWork() }
+                    onStop: listening ? { controller.toggleMic() } : { controller.stopWork() }
                 )
                 .transition(.opacity)
             } else {
