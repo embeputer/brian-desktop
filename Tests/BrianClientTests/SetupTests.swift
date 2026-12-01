@@ -47,17 +47,71 @@ final class SetupTests: XCTestCase {
     }
 
     func testRemoteHostsNeverGetPlainHTTP() throws {
-        for address in ["brian.example", "brian.example:7333", "10.1.2.3:7333", "devbox", "127.evil.example:7333", "[fe80::1]:7333"] {
+        for address in ["brian.example", "brian.example:7333", "203.0.113.10:7333", "devbox", "127.evil.example:7333"] {
             let parsed = try XCTUnwrap(endpoint(address, token: "tok"), address)
             XCTAssertEqual(parsed.baseURL.scheme, "https", address)
             XCTAssertTrue(parsed.protectsToken, address)
         }
-        for address in ["http://brian.example", "http://10.1.2.3:7333", "HTTP://brian.example:7333", "http://127.0.0.1.evil.example", "http://localhost.evil.example"] {
+        for address in ["http://brian.example", "http://203.0.113.10:7333", "HTTP://brian.example:7333", "http://127.0.0.1.evil.example", "http://localhost.evil.example"] {
             guard case .failure(let error) = ServeAddress.parse(address: address, token: "tok") else {
                 XCTFail("\(address) should be refused")
                 continue
             }
             XCTAssertTrue(error.message.contains("plain http"), address)
+        }
+    }
+
+    func testLanAndTailscaleHostsAllowPlainHTTP() throws {
+        for address in ["192.168.1.20", "10.0.0.5:7333", "172.16.4.2:7333", "100.88.12.34:7333", "mybox.ts.net", "mac-mini.local", "[fe80::1]:7333", "[fd7a:115c:a1e0::1]:7333"] {
+            let parsed = try XCTUnwrap(endpoint(address, token: "tok"), address)
+            XCTAssertEqual(parsed.baseURL.scheme, "http", address)
+            XCTAssertTrue(parsed.protectsToken, address)
+            if !address.contains(":7333") {
+                XCTAssertEqual(parsed.baseURL.port, 7333, address)
+            }
+        }
+        XCTAssertFalse(ServeAddress.isPrivateOrLocal(host: "100.63.0.1"))
+        XCTAssertFalse(ServeAddress.isPrivateOrLocal(host: "100.128.0.1"))
+        XCTAssertFalse(ServeAddress.isPrivateOrLocal(host: "172.32.0.1"))
+    }
+
+    func testVerifyReachableReportsUnreachableAndUnauthorized() throws {
+        let ep = try XCTUnwrap(endpoint("192.168.1.20:7333", token: "secret"))
+
+        let down = ScriptedServeTransport()
+        down.results = [.failure(URLError(.cannotConnectToHost))]
+        var downResult: Result<Void, BrianClientError>?
+        ServeSession.verifyReachable(endpoint: ep, transport: down) { downResult = $0 }
+        if case .failure(let err) = downResult {
+            XCTAssertTrue(err.message.contains("can't reach Brian's server"))
+        } else {
+            XCTFail("Expected unreachable failure")
+        }
+
+        let badToken = ScriptedServeTransport()
+        badToken.results = [
+            .success((200, Data(#"{"ok":true}"#.utf8))),
+            .success((401, Data(#"{"error":"unauthorized"}"#.utf8))),
+        ]
+        var authResult: Result<Void, BrianClientError>?
+        ServeSession.verifyReachable(endpoint: ep, transport: badToken) { authResult = $0 }
+        if case .failure(let err) = authResult {
+            XCTAssertTrue(err.message.contains("access token was rejected"))
+        } else {
+            XCTFail("Expected unauthorized failure")
+        }
+
+        let healthy = ScriptedServeTransport()
+        healthy.results = [
+            .success((200, Data(#"{"ok":true}"#.utf8))),
+            .success((200, Data(#"{"routines":0}"#.utf8))),
+        ]
+        var okResult: Result<Void, BrianClientError>?
+        ServeSession.verifyReachable(endpoint: ep, transport: healthy) { okResult = $0 }
+        if case .success = okResult {
+            // ok
+        } else {
+            XCTFail("Expected reachable success")
         }
     }
 
@@ -74,7 +128,7 @@ final class SetupTests: XCTestCase {
     }
 
     func testBareRemoteHostNeverSendsTokenOverHTTP() throws {
-        for address in ["brian.example", "brian.example:7333", "10.1.2.3:7333"] {
+        for address in ["brian.example", "brian.example:7333", "203.0.113.10:7333"] {
             let transport = ScriptedServeTransport()
             transport.results = [
                 .success((200, Data(#"{"ok":true,"name":"brian","version":"9"}"#.utf8))),
