@@ -129,6 +129,7 @@ final class DesktopModel: ObservableObject {
     }
 
     private var remoteProbeGeneration = 0
+    private var isProbingRemote = false
 
     func startRemote() {
         guard !isBusy else { return }
@@ -140,11 +141,13 @@ final class DesktopModel: ObservableObject {
             setupError = nil
             if fromSetup {
                 isBusy = true
+                isProbingRemote = true
                 remoteProbeGeneration += 1
                 let generation = remoteProbeGeneration
                 ServeSession.verifyReachable(endpoint: endpoint) { [weak self] result in
                     DispatchQueue.main.async {
                         guard let self, self.remoteProbeGeneration == generation else { return }
+                        self.isProbingRemote = false
                         self.isBusy = false
                         switch result {
                         case .failure(let error):
@@ -175,9 +178,12 @@ final class DesktopModel: ObservableObject {
     }
 
     func cancelSetup() {
-        guard canCancelSetup else { return }
-        remoteProbeGeneration += 1
-        isBusy = false
+        guard canCancelSetup, !isBusy || isProbingRemote else { return }
+        if isProbingRemote {
+            remoteProbeGeneration += 1
+            isProbingRemote = false
+            isBusy = false
+        }
         isChoosingConnection = false
         setupError = nil
         connectIfNeeded()
