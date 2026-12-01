@@ -56,6 +56,7 @@ final class DesktopModel: ObservableObject {
         }
         workbench.onSkillsChanged = { [weak self] in
             guard let self, self.settings?.mode != .remote, !self.executablePath.isEmpty, self.snapshot.phase != .streaming else { return }
+            self.pendingSessionFileToOpen = self.snapshot.sessionFile ?? (self.activeProjectID != nil ? self.activeProject?.sessionFile : self.homeSessionFile)
             self.openRPC(executable: URL(fileURLWithPath: self.executablePath))
         }
     }
@@ -406,6 +407,7 @@ final class DesktopModel: ObservableObject {
     func completeConversationalSetup() {
         needsConversationalSetup = false
         if settings?.mode != .remote, !executablePath.isEmpty {
+            pendingSessionFileToOpen = snapshot.sessionFile ?? (activeProjectID != nil ? activeProject?.sessionFile : homeSessionFile)
             openRPC(executable: URL(fileURLWithPath: executablePath))
         }
         refreshSurface()
