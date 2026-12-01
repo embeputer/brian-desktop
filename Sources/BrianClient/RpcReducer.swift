@@ -654,8 +654,20 @@ struct RpcReducer {
                 ))
             }
             if parsed.count < tasks.count {
-                // Keep queued chain steps that haven't started yet.
-                parsed.append(contentsOf: tasks[parsed.count...])
+                if isFinal {
+                    let remaining = tasks[parsed.count...].map { task -> SubBrianTask in
+                        var skipped = task
+                        skipped.status = .failed
+                        if skipped.errorMessage == nil {
+                            skipped.errorMessage = "Skipped after earlier step failed."
+                        }
+                        return skipped
+                    }
+                    parsed.append(contentsOf: remaining)
+                } else {
+                    // Keep queued chain steps that haven't started yet.
+                    parsed.append(contentsOf: tasks[parsed.count...])
+                }
             }
             tasks = parsed
         } else if isFinal {
