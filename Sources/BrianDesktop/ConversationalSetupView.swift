@@ -62,6 +62,16 @@ final class ConversationalSetupState: ObservableObject {
     @Published var draft = ""
     @Published var connectedProviders: Set<String> = []
     @Published var waitingForProvider: String?
+    @Published var providerError: String?
+    @Published var activeRemoteLogin: RemoteAuthLoginState?
+    @Published var isStartingRemoteLogin = false
+    @Published var remoteProviders: [RemoteAuthProvider] = []
+    @Published var showingRemoteProviderPicker = false
+    @Published var promptAnswerDraft = ""
+    @Published var isSubmittingAnswer = false
+
+    private var openedAuthURLs: Set<String> = []
+    private var remoteLoginPollTimer: Timer?
 
     private var name = ""
     private var nickname: String?
@@ -171,19 +181,156 @@ final class ConversationalSetupState: ObservableObject {
         }
     }
 
-    func startProviderSignIn(_ provider: String?, model: DesktopModel) {
-        let executablePath = model.executablePath
-        guard !executablePath.isEmpty else { return }
-        Self.launchConnectInTerminal(executablePath: executablePath, provider: provider)
+    func startProviderSignIn(_ provider: String?, method: String? = nil, model: DesktopModel) {
+        providerError = nil
+        if let endpoint = model.workbench.remoteEndpoint {
+            if let provider {
+                startRemoteProviderSignIn(provider: provider, method: method, endpoint: endpoint, model: model)
+            } else {
+                loadRemoteProviders(endpoint: endpoint)
+            }
+            return
+        }
+        let resolvedPath: String
+        if !model.executablePath.isEmpty {
+            resolvedPath = model.executablePath
+        } else if let found = BrianExecutableResolver.resolve(explicitPath: "", environment: ProcessInfo.processInfo.environment) {
+            resolvedPath = found.path
+        } else {
+            providerError = "Could not find the local `brian` CLI executable. Run `brian connect` in Terminal."
+            return
+        }
+        Self.launchConnectInTerminal(executablePath: resolvedPath, provider: provider)
         if let provider {
             waitingForProvider = provider
             startPollingAuth(model: model)
         }
     }
 
+    private func loadRemoteProviders(endpoint: ServeEndpoint) {
+        isStartingRemoteLogin = true
+        providerError = nil
+        showingRemoteProviderPicker = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let providers = try await ServeAuthClient(endpoint: endpoint).listProviders()
+                self.remoteProviders = providers
+            } catch {
+                self.providerError = error.localizedDescription
+                self.showingRemoteProviderPicker = false
+            }
+            self.isStartingRemoteLogin = false
+        }
+    }
+
+    private func startRemoteProviderSignIn(provider: String, method: String?, endpoint: ServeEndpoint, model: DesktopModel) {
+        stopRemoteLoginPolling()
+        showingRemoteProviderPicker = false
+        isStartingRemoteLogin = true
+        providerError = nil
+        promptAnswerDraft = ""
+        openedAuthURLs.removeAll()
+        let client = ServeAuthClient(endpoint: endpoint)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let state = try await client.startLogin(provider: provider, method: method)
+                self.isStartingRemoteLogin = false
+                self.applyRemoteLoginState(state, endpoint: endpoint, model: model)
+            } catch {
+                self.isStartingRemoteLogin = false
+                self.providerError = error.localizedDescription
+            }
+        }
+    }
+
+    func submitRemotePromptAnswer(_ value: String, model: DesktopModel) {
+        guard let endpoint = model.workbench.remoteEndpoint, let login = activeRemoteLogin else { return }
+        isSubmittingAnswer = true
+        providerError = nil
+        let client = ServeAuthClient(endpoint: endpoint)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let updated = try await client.answerPrompt(id: login.id, value: value)
+                self.promptAnswerDraft = ""
+                self.isSubmittingAnswer = false
+                self.applyRemoteLoginState(updated, endpoint: endpoint, model: model)
+            } catch {
+                self.isSubmittingAnswer = false
+                self.providerError = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelRemoteLogin(model: DesktopModel) {
+        stopRemoteLoginPolling()
+        let login = activeRemoteLogin
+        activeRemoteLogin = nil
+        promptAnswerDraft = ""
+        providerError = nil
+        if let endpoint = model.workbench.remoteEndpoint, let login {
+            Task {
+                await ServeAuthClient(endpoint: endpoint).cancelLogin(id: login.id)
+            }
+        }
+    }
+
+    private func applyRemoteLoginState(_ login: RemoteAuthLoginState, endpoint: ServeEndpoint, model: DesktopModel) {
+        activeRemoteLogin = login
+        for event in login.events {
+            if let uri = event.verificationUri ?? event.url, !openedAuthURLs.contains(uri), let url = URL(string: uri) {
+                openedAuthURLs.insert(uri)
+                NSWorkspace.shared.open(url)
+            }
+        }
+        if login.status == "done" {
+            stopRemoteLoginPolling()
+            connectedProviders.insert(login.provider)
+            activeRemoteLogin = nil
+            providerError = nil
+            refreshProviderAuth(model: model)
+            model.refreshSurface()
+            messages.append(ConversationalSetupMessage(
+                role: .brian,
+                text: "Connected \(login.provider)\(login.defaultModel.map { " (default model: \($0))" } ?? "")."
+            ))
+        } else if login.status == "error" {
+            stopRemoteLoginPolling()
+            providerError = login.error ?? "Sign-in failed."
+            activeRemoteLogin = nil
+        } else {
+            startRemoteLoginPolling(id: login.id, endpoint: endpoint, model: model)
+        }
+    }
+
+    private func startRemoteLoginPolling(id: String, endpoint: ServeEndpoint, model: DesktopModel) {
+        stopRemoteLoginPolling()
+        remoteLoginPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeRemoteLogin?.id == id else { return }
+                do {
+                    let updated = try await ServeAuthClient(endpoint: endpoint).pollLogin(id: id)
+                    self.applyRemoteLoginState(updated, endpoint: endpoint, model: model)
+                } catch {
+                    // transient network blip; keep polling
+                }
+            }
+        }
+    }
+
+    func stopRemoteLoginPolling() {
+        remoteLoginPollTimer?.invalidate()
+        remoteLoginPollTimer = nil
+    }
+
     func finishProviderStep(model: DesktopModel) {
         stopPollingAuth()
+        stopRemoteLoginPolling()
         waitingForProvider = nil
+        activeRemoteLogin = nil
+        showingRemoteProviderPicker = false
         let label: String
         if connectedProviders.contains("xai") && connectedProviders.contains("openai-codex") {
             label = "Connected Grok and ChatGPT Codex"
@@ -358,10 +505,10 @@ struct ConversationalSetupView: View {
                                     let xaiConnected = state.connectedProviders.contains("xai")
                                     let codexConnected = state.connectedProviders.contains("openai-codex")
                                     BrianPrimaryButton(title: xaiConnected ? "Grok connected" : "Sign in with Grok") {
-                                        state.startProviderSignIn("xai", model: model)
+                                        state.startProviderSignIn("xai", method: "oauth", model: model)
                                     }
                                     BrianSecondaryButton(title: codexConnected ? "Codex connected" : "Sign in with ChatGPT Codex") {
-                                        state.startProviderSignIn("openai-codex", model: model)
+                                        state.startProviderSignIn("openai-codex", method: "oauth", model: model)
                                     }
                                 }
                                 HStack(spacing: 8) {
@@ -371,6 +518,175 @@ struct ConversationalSetupView: View {
                                     BrianSecondaryButton(title: state.connectedProviders.isEmpty ? "Skip for now" : "Continue") {
                                         state.finishProviderStep(model: model)
                                     }
+                                }
+                                if state.isStartingRemoteLogin {
+                                    HStack(spacing: 6) {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                        Text("Starting sign-in on your Brian server…")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                    }
+                                }
+                                if let error = state.providerError {
+                                    Text(error)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.red)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if state.showingRemoteProviderPicker && !state.remoteProviders.isEmpty {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("Choose a provider to connect on your server:")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                        ScrollView {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                ForEach(state.remoteProviders) { provider in
+                                                    HStack(spacing: 8) {
+                                                        Text(provider.name)
+                                                            .font(.system(size: 12.5, weight: .medium))
+                                                            .foregroundStyle(BrianTheme.ink)
+                                                        if provider.connected {
+                                                            Text("connected")
+                                                                .font(.system(size: 11))
+                                                                .foregroundStyle(BrianTheme.secondaryInk)
+                                                        }
+                                                        Spacer()
+                                                        if provider.methods.contains("oauth") {
+                                                            Button("Sign in") {
+                                                                state.startProviderSignIn(provider.id, method: "oauth", model: model)
+                                                            }
+                                                            .buttonStyle(.bordered)
+                                                            .controlSize(.small)
+                                                        }
+                                                        if provider.methods.contains("api_key") {
+                                                            Button("API key") {
+                                                                state.startProviderSignIn(provider.id, method: "api_key", model: model)
+                                                            }
+                                                            .buttonStyle(.bordered)
+                                                            .controlSize(.small)
+                                                        }
+                                                    }
+                                                    .padding(.vertical, 3)
+                                                }
+                                            }
+                                        }
+                                        .frame(maxHeight: 190)
+                                    }
+                                    .padding(12)
+                                    .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                if let login = state.activeRemoteLogin {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        ForEach(Array(login.events.enumerated()), id: \.offset) { _, event in
+                                            if event.type == "device_code", let code = event.userCode {
+                                                VStack(alignment: .leading, spacing: 6) {
+                                                    Text("Enter this code in your browser:")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(BrianTheme.secondaryInk)
+                                                    HStack(spacing: 10) {
+                                                        Text(code)
+                                                            .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                                                            .foregroundStyle(BrianTheme.ink)
+                                                            .textSelection(.enabled)
+                                                        Button("Copy") {
+                                                            NSPasteboard.general.clearContents()
+                                                            NSPasteboard.general.setString(code, forType: .string)
+                                                        }
+                                                        .buttonStyle(.bordered)
+                                                        .controlSize(.small)
+                                                        if let uri = event.verificationUri, let url = URL(string: uri) {
+                                                            Button("Open browser") {
+                                                                NSWorkspace.shared.open(url)
+                                                            }
+                                                            .buttonStyle(.borderedProminent)
+                                                            .controlSize(.small)
+                                                        }
+                                                    }
+                                                }
+                                            } else if event.type == "auth_url", let raw = event.url, let url = URL(string: raw) {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    if let instructions = event.instructions, !instructions.isEmpty {
+                                                        Text(instructions)
+                                                            .font(.system(size: 12))
+                                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                    Button("Open sign-in link in browser") {
+                                                        NSWorkspace.shared.open(url)
+                                                    }
+                                                    .buttonStyle(.borderedProminent)
+                                                    .controlSize(.small)
+                                                }
+                                            } else if let msg = event.message, !msg.isEmpty {
+                                                Text(msg)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
+                                        if let prompt = login.pendingPrompt {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(prompt.message)
+                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .foregroundStyle(BrianTheme.ink)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                                if prompt.type == "select", let options = prompt.options {
+                                                    HStack(spacing: 6) {
+                                                        ForEach(options) { option in
+                                                            Button(option.label) {
+                                                                state.submitRemotePromptAnswer(option.id, model: model)
+                                                            }
+                                                            .buttonStyle(.bordered)
+                                                            .controlSize(.small)
+                                                            .disabled(state.isSubmittingAnswer)
+                                                        }
+                                                    }
+                                                } else {
+                                                    HStack(spacing: 8) {
+                                                        if prompt.type == "secret" {
+                                                            SecureField(prompt.placeholder ?? "Paste secret…", text: $state.promptAnswerDraft)
+                                                                .textFieldStyle(.roundedBorder)
+                                                                .onSubmit {
+                                                                    let val = state.promptAnswerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                                    if !val.isEmpty { state.submitRemotePromptAnswer(val, model: model) }
+                                                                }
+                                                        } else {
+                                                            TextField(prompt.placeholder ?? "Enter value…", text: $state.promptAnswerDraft)
+                                                                .textFieldStyle(.roundedBorder)
+                                                                .onSubmit {
+                                                                    let val = state.promptAnswerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                                    if !val.isEmpty { state.submitRemotePromptAnswer(val, model: model) }
+                                                                }
+                                                        }
+                                                        Button("Submit") {
+                                                            let val = state.promptAnswerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                            if !val.isEmpty { state.submitRemotePromptAnswer(val, model: model) }
+                                                        }
+                                                        .buttonStyle(.borderedProminent)
+                                                        .controlSize(.small)
+                                                        .disabled(state.isSubmittingAnswer || state.promptAnswerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        HStack(spacing: 8) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                            Text("Waiting for sign-in to complete…")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(BrianTheme.secondaryInk)
+                                            Spacer()
+                                            Button("Cancel") {
+                                                state.cancelRemoteLogin(model: model)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                        }
+                                    }
+                                    .padding(12)
+                                    .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                                 if state.waitingForProvider != nil {
                                     HStack(spacing: 6) {
@@ -450,7 +766,10 @@ struct ConversationalSetupView: View {
         }
         .background(BrianTheme.canvas)
         .onAppear { inputFocused = true }
-        .onDisappear { state.stopPollingAuth() }
+        .onDisappear {
+            state.stopPollingAuth()
+            state.stopRemoteLoginPolling()
+        }
     }
 
     private var showsComposer: Bool {
