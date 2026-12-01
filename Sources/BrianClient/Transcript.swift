@@ -6,6 +6,86 @@ public enum ChatRole: String, Equatable, Sendable {
     case status
 }
 
+public enum SubBrianMode: String, Equatable, Sendable {
+    case single
+    case parallel
+    case chain
+}
+
+public enum SubBrianTaskStatus: String, Equatable, Sendable {
+    case running
+    case completed
+    case failed
+}
+
+public struct SubBrianTask: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var agent: String
+    public var task: String
+    public var status: SubBrianTaskStatus
+    public var turns: Int
+    public var model: String?
+    public var output: String
+    public var errorMessage: String?
+    public var step: Int?
+
+    public init(
+        id: String,
+        agent: String,
+        task: String,
+        status: SubBrianTaskStatus = .running,
+        turns: Int = 0,
+        model: String? = nil,
+        output: String = "",
+        errorMessage: String? = nil,
+        step: Int? = nil
+    ) {
+        self.id = id
+        self.agent = agent
+        self.task = task
+        self.status = status
+        self.turns = turns
+        self.model = model
+        self.output = output
+        self.errorMessage = errorMessage
+        self.step = step
+    }
+}
+
+public struct SubBrianRun: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var mode: SubBrianMode
+    public var tasks: [SubBrianTask]
+    public var isComplete: Bool
+    public var isError: Bool
+
+    public init(
+        id: String,
+        mode: SubBrianMode,
+        tasks: [SubBrianTask],
+        isComplete: Bool = false,
+        isError: Bool = false
+    ) {
+        self.id = id
+        self.mode = mode
+        self.tasks = tasks
+        self.isComplete = isComplete
+        self.isError = isError
+    }
+
+    public var completedCount: Int {
+        tasks.filter { $0.status == .completed }.count
+    }
+
+    public var failedCount: Int {
+        tasks.filter { $0.status == .failed }.count
+    }
+
+    public var runningCount: Int {
+        tasks.filter { $0.status == .running }.count
+    }
+}
+
 /// One plain transcript row.
 ///
 /// `deliveryJSON` keeps Brian's platform-neutral delivery envelope (text, embeds,
@@ -16,19 +96,22 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var text: String
     public var deliveryJSON: String?
     public var isComplete: Bool
+    public var subBrianRunID: String?
 
     public init(
         id: UUID = UUID(),
         role: ChatRole,
         text: String,
         deliveryJSON: String? = nil,
-        isComplete: Bool = true
+        isComplete: Bool = true,
+        subBrianRunID: String? = nil
     ) {
         self.id = id
         self.role = role
         self.text = text
         self.deliveryJSON = deliveryJSON
         self.isComplete = isComplete
+        self.subBrianRunID = subBrianRunID
     }
 }
 
@@ -108,6 +191,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var forkPoints: [ForkPoint]
     public var remoteSummary: String?
     public var pendingDialogs: [PendingDialog]
+    public var subBrianRuns: [SubBrianRun]
 
     public init(
         phase: SessionPhase,
@@ -124,7 +208,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         thinkingLevels: [String] = [],
         forkPoints: [ForkPoint] = [],
         remoteSummary: String? = nil,
-        pendingDialogs: [PendingDialog] = []
+        pendingDialogs: [PendingDialog] = [],
+        subBrianRuns: [SubBrianRun] = []
     ) {
         self.phase = phase
         self.messages = messages
@@ -141,6 +226,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         self.forkPoints = forkPoints
         self.remoteSummary = remoteSummary
         self.pendingDialogs = pendingDialogs
+        self.subBrianRuns = subBrianRuns
+    }
+
+    public var activeSubBrianCount: Int {
+        subBrianRuns.filter { !$0.isComplete }.reduce(0) { $0 + max(1, $1.runningCount) }
     }
 
     public static let disconnected = SessionSnapshot(

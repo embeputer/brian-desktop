@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var showsConnectionPopover = false
     @State private var showsBlobPicker = false
     @State private var showsProjectsPopover = false
+    @State private var showsSubBriansPopover = false
     @State private var showsStderrPopover = false
     @State private var showsNewProjectSheet = false
     @EnvironmentObject private var updates: UpdateController
@@ -378,6 +379,30 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Spacer()
 
+                if model.snapshot.activeSubBrianCount > 0 {
+                    Button {
+                        showsSubBriansPopover.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            BrianMark(size: 13, state: .thinking)
+                            Text(model.snapshot.activeSubBrianCount == 1
+                                ? "1 Sub-Brian"
+                                : "\(model.snapshot.activeSubBrianCount) Sub-Brians")
+                                .font(BrianFont.ui(11.5, weight: .semibold))
+                                .foregroundStyle(BrianTheme.ink)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(BrianTheme.surface, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Active parallel Sub-Brians")
+                }
+
                 if quickChat.isEnabled {
                     SubtleIconButton(icon: .quickChat, label: "Quick chat") {
                         quickChat.show()
@@ -530,6 +555,9 @@ struct ContentView: View {
                     ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
                         MessageRow(
                             message: message,
+                            subBrianRun: message.subBrianRunID.flatMap { runID in
+                                model.snapshot.subBrianRuns.first { $0.id == runID }
+                            },
                             forkEntryID: forkEntryID(forMessageAt: index),
                             canFork: model.snapshot.canSend && model.hasRpc,
                             onFork: { entryID in
@@ -834,6 +862,42 @@ struct ContentView: View {
             .fixedSize()
 
             Spacer()
+
+            Button {
+                showsSubBriansPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    BrianMark(size: 12, state: model.snapshot.activeSubBrianCount > 0 ? .thinking : .idle)
+                    Text(model.snapshot.activeSubBrianCount > 0
+                        ? "Sub-Brians (\(model.snapshot.activeSubBrianCount))"
+                        : "Sub-Brians")
+                        .font(BrianFont.ui(12, weight: .medium))
+                        .foregroundStyle(model.snapshot.activeSubBrianCount > 0 ? BrianTheme.accent : BrianTheme.secondaryInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Run parallel Sub-Brians or view active workers")
+            .popover(isPresented: $showsSubBriansPopover, arrowEdge: .top) {
+                SubBriansPopoverView(
+                    runs: model.snapshot.subBrianRuns,
+                    canLaunch: model.snapshot.canSend || model.snapshot.phase == .streaming,
+                    onLaunchParallel: { tasks in
+                        showsSubBriansPopover = false
+                        destination = .chat
+                        brianTabMode = .chat
+                        let lines = tasks.enumerated().map { idx, item in
+                            "\(idx + 1). [\(item.agent)] \(item.task)"
+                        }.joined(separator: "\n")
+                        let prompt = """
+                        Run these tasks in parallel using the `subagent` tool (`tasks` array), then synthesize the results concisely:
+                        \(lines)
+                        """
+                        _ = model.send(prompt)
+                        composerFocused = true
+                    }
+                )
+            }
 
             modelPicker
 
@@ -1438,6 +1502,7 @@ private struct SidebarConversationRow: View {
 
 private struct MessageRow: View {
     let message: ChatMessage
+    let subBrianRun: SubBrianRun?
     let forkEntryID: String?
     let canFork: Bool
     let onFork: (String) -> Void
@@ -1505,16 +1570,280 @@ private struct MessageRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
         case .status:
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(BrianTheme.secondaryInk.opacity(0.45))
-                    .frame(width: 5, height: 5)
-                Text(message.text)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(BrianTheme.secondaryInk)
-                    .textSelection(.enabled)
+            if let run = subBrianRun {
+                SubBrianRunCard(run: run)
+            } else {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(BrianTheme.secondaryInk.opacity(0.45))
+                        .frame(width: 5, height: 5)
+                    Text(message.text)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct SubBrianDraftTask: Identifiable {
+    let id = UUID()
+    var agent: String = "worker"
+    var task: String = ""
+}
+
+private struct SubBriansPopoverView: View {
+    let runs: [SubBrianRun]
+    let canLaunch: Bool
+    let onLaunchParallel: ([(agent: String, task: String)]) -> Void
+
+    @State private var drafts: [SubBrianDraftTask] = [
+        SubBrianDraftTask(agent: "worker", task: ""),
+        SubBrianDraftTask(agent: "worker", task: ""),
+    ]
+
+    private let agentRoles = ["worker", "scout", "reviewer", "planner"]
+
+    private var validDrafts: [(agent: String, task: String)] {
+        drafts.compactMap { draft in
+            let trimmed = draft.task.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : (draft.agent, trimmed)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                BrianMark(size: 18, state: runs.contains { !$0.isComplete } ? .thinking : .idle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Parallel Sub-Brians")
+                        .font(BrianFont.ui(13.5, weight: .semibold))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text("Delegate tasks to isolated workers in parallel")
+                        .font(BrianFont.ui(11.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach($drafts) { $draft in
+                    HStack(spacing: 6) {
+                        Picker("", selection: $draft.agent) {
+                            ForEach(agentRoles, id: \.self) { role in
+                                Text(role).tag(role)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 92)
+
+                        BrianField(placeholder: "Task for Sub-Brian…", text: $draft.task)
+
+                        if drafts.count > 2 {
+                            Button {
+                                drafts.removeAll { $0.id == draft.id }
+                            } label: {
+                                BrianIcon(kind: .close, size: 11, strokeWidth: 1.8)
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .frame(width: 22, height: 22)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    if drafts.count < 6 {
+                        BrianSecondaryButton(title: "Add task", icon: .plus) {
+                            drafts.append(SubBrianDraftTask())
+                        }
+                    }
+                    Spacer()
+                    BrianPrimaryButton(
+                        title: "Run \(max(1, validDrafts.count)) in parallel",
+                        disabled: validDrafts.isEmpty || !canLaunch
+                    ) {
+                        onLaunchParallel(validDrafts)
+                    }
+                }
+            }
+
+            if !runs.isEmpty {
+                Divider().overlay(BrianTheme.border)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Session runs")
+                        .font(BrianFont.ui(11, weight: .semibold))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(runs.reversed()) { run in
+                                SubBrianRunCard(run: run, compact: true)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 200)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+    }
+}
+
+private struct SubBrianRunCard: View {
+    let run: SubBrianRun
+    var compact: Bool = false
+    @State private var expanded = true
+    @State private var expandedTaskIDs: Set<String> = []
+
+    private var title: String {
+        switch run.mode {
+        case .parallel:
+            return "\(run.tasks.count) Parallel Sub-Brians"
+        case .chain:
+            return "\(run.tasks.count)-Step Sub-Brian Chain"
+        case .single:
+            return "Sub-Brian"
+        }
+    }
+
+    private var statusBadge: String {
+        if !run.isComplete {
+            if run.tasks.count > 1 {
+                return "\(run.completedCount + run.failedCount)/\(run.tasks.count) done"
+            }
+            return "Running…"
+        }
+        if run.failedCount > 0 {
+            return "\(run.failedCount) failed"
+        }
+        return run.tasks.count > 1 ? "\(run.completedCount) done" : "Done"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    BrianMark(size: 16, state: run.isComplete ? .idle : .thinking)
+                    Text(title)
+                        .font(BrianFont.ui(12.5, weight: .semibold))
+                        .foregroundStyle(BrianTheme.ink)
+                    Spacer()
+                    Text(statusBadge)
+                        .font(BrianFont.ui(11, weight: .medium))
+                        .foregroundStyle(run.failedCount > 0 ? Color.red : (run.isComplete ? BrianTheme.secondaryInk : BrianTheme.accent))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(BrianTheme.surface, in: Capsule())
+                    BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(run.tasks) { task in
+                        let isTaskExpanded = expandedTaskIDs.contains(task.id)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .center, spacing: 8) {
+                                Circle()
+                                    .fill(taskDotColor(task.status))
+                                    .frame(width: 6.5, height: 6.5)
+
+                                Text(task.agent)
+                                    .font(BrianFont.ui(11, weight: .semibold))
+                                    .foregroundStyle(BrianTheme.ink)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(BrianTheme.surface, in: Capsule())
+
+                                Text(task.task.isEmpty ? "Working…" : task.task)
+                                    .font(BrianFont.ui(12))
+                                    .foregroundStyle(BrianTheme.ink.opacity(0.9))
+                                    .lineLimit(isTaskExpanded ? nil : 1)
+
+                                Spacer(minLength: 4)
+
+                                if task.turns > 0 {
+                                    Text("\(task.turns)t")
+                                        .font(BrianFont.ui(10.5))
+                                        .foregroundStyle(BrianTheme.secondaryInk)
+                                }
+
+                                if !compact && (!task.output.isEmpty || task.errorMessage != nil) {
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.14)) {
+                                            if isTaskExpanded {
+                                                expandedTaskIDs.remove(task.id)
+                                            } else {
+                                                expandedTaskIDs.insert(task.id)
+                                            }
+                                        }
+                                    } label: {
+                                        Text(isTaskExpanded ? "Hide" : "Output")
+                                            .font(BrianFont.ui(11, weight: .medium))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if isTaskExpanded {
+                                if let err = task.errorMessage, !err.isEmpty {
+                                    Text(err)
+                                        .font(BrianFont.ui(12))
+                                        .foregroundStyle(.red)
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                } else if !task.output.isEmpty {
+                                    MarkdownText(text: task.output, fontSize: 12.5)
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(BrianTheme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(BrianTheme.border.opacity(0.8), lineWidth: 0.75)
+                        )
+                    }
+                }
+            }
+        }
+        .padding(compact ? 10 : 12)
+        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(BrianTheme.border, lineWidth: 1)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func taskDotColor(_ status: SubBrianTaskStatus) -> Color {
+        switch status {
+        case .running:
+            return BrianTheme.accent
+        case .completed:
+            return Color(red: 0.24, green: 0.62, blue: 0.36)
+        case .failed:
+            return Color.red
         }
     }
 }
