@@ -263,7 +263,7 @@ struct RpcReducer {
                 if let error { appendStatus(error) }
                 return
             }
-            snapshot.messages = messages.compactMap(chatMessage(from:))
+            hydrateMessages(messages)
         case "set_model":
             guard success, let data else {
                 appendStatus(error ?? "Couldn't change the model.")
@@ -344,6 +344,7 @@ struct RpcReducer {
             return
         }
         snapshot.messages = []
+        snapshot.subBrianRuns = []
         textBlocks = [:]
         openAssistantID = nil
         awaitingSettle = false
@@ -393,6 +394,40 @@ struct RpcReducer {
               let entryID = JSONLookup.string(object["entryId"]), !entryID.isEmpty
         else { return nil }
         return ForkPoint(entryID: entryID, text: JSONLookup.string(object["text"]) ?? "")
+    }
+
+    private mutating func hydrateMessages(_ rawMessages: [Any]) {
+        snapshot.messages = []
+        snapshot.subBrianRuns = []
+        for raw in rawMessages {
+            guard let object = JSONLookup.object(raw) else { continue }
+            let role = JSONLookup.string(object["role"])
+            if role == "toolResult", JSONLookup.string(object["toolName"]) == "subagent" {
+                let callID = JSONLookup.string(object["toolCallId"]) ?? UUID().uuidString
+                let isError = JSONLookup.bool(object["isError"]) == true
+                updateSubBrianRun(id: callID, payload: object, isFinal: true, isError: isError)
+                if let run = snapshot.subBrianRuns.first(where: { $0.id == callID }) {
+                    let label = subBrianRunLabel(run)
+                    snapshot.messages.append(ChatMessage(role: .status, text: label, subBrianRunID: callID))
+                }
+                continue
+            }
+            if let message = chatMessage(from: object) {
+                snapshot.messages.append(message)
+            }
+        }
+    }
+
+    private func subBrianRunLabel(_ run: SubBrianRun) -> String {
+        switch run.mode {
+        case .parallel:
+            return "Running \(run.tasks.count) parallel Sub-Brians"
+        case .chain:
+            return "Running \(run.tasks.count)-step Sub-Brian chain"
+        case .single:
+            let agentName = run.tasks.first?.agent ?? "Sub-Brian"
+            return "Running Sub-Brian (\(agentName))"
+        }
     }
 
     private func chatMessage(from value: Any) -> ChatMessage? {
