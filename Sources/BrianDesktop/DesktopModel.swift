@@ -18,6 +18,7 @@ final class DesktopModel: ObservableObject {
     @Published var remoteToken = ""
     @Published private(set) var projects: [BrianProject] = []
     @Published private(set) var activeProjectID: UUID?
+    @Published private(set) var sharedLocalFolder: URL?
 
     let workbench = AgentWorkbench()
     let goals = GoalsStore()
@@ -34,6 +35,7 @@ final class DesktopModel: ObservableObject {
     private var scoutStartMessageCount: Int?
     private var rpc: BrianSession?
     private var serve: ServeSession?
+    private var folderGateway: LocalFolderGateway?
 
     init(
         store: ConnectionSettingsStore = ConnectionSettingsStore(),
@@ -392,6 +394,33 @@ final class DesktopModel: ObservableObject {
         }
     }
 
+    func pickLocalFolder(_ directory: URL) {
+        let normalized = directory.standardizedFileURL
+        sharedLocalFolder = normalized
+        if settings?.mode == .remote {
+            folderGateway?.stop()
+            folderGateway = nil
+            if let endpoint = workbench.remoteEndpoint {
+                let gateway = LocalFolderGateway(endpoint: endpoint, rootURL: normalized)
+                gateway.start()
+                folderGateway = gateway
+            }
+            return
+        }
+        activeProjectID = nil
+        switchWorkspace(directory: normalized, savedSessionFile: nil)
+    }
+
+    func stopSharingLocalFolder() {
+        folderGateway?.stop()
+        folderGateway = nil
+        sharedLocalFolder = nil
+        if settings?.mode != .remote {
+            activeProjectID = nil
+            switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
+        }
+    }
+
     func refreshRemoteStatus() {
         serve?.fetchStatus()
     }
@@ -399,6 +428,8 @@ final class DesktopModel: ObservableObject {
     func stop() {
         rpc?.stop()
         serve?.stop()
+        folderGateway?.stop()
+        folderGateway = nil
     }
 
     private static func locateLocalBrian(explicitPath: String, environment: [String: String]) throws -> URL {
@@ -682,8 +713,10 @@ final class DesktopModel: ObservableObject {
     private func stopSessions() {
         rpc?.stop()
         serve?.stop()
+        folderGateway?.stop()
         rpc = nil
         serve = nil
+        folderGateway = nil
         isUsingRemoteRpc = false
     }
 

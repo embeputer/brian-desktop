@@ -852,12 +852,26 @@ struct ContentView: View {
     /// Subtle metadata row directly below the composer (folder on left, model + mode on right).
     private var composerFooterRow: some View {
         HStack(spacing: 12) {
-            Button {
-                showsConnectionPopover = true
+            Menu {
+                Button("Choose folder…") {
+                    chooseComposerFolder()
+                }
+                if let activeFolder = activeComposerFolder {
+                    Divider()
+                    Text(activeFolder.path)
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([activeFolder])
+                    }
+                    if model.settings?.mode == .remote {
+                        Button("Stop sharing folder") {
+                            model.stopSharingLocalFolder()
+                        }
+                    }
+                }
             } label: {
                 HStack(spacing: 5) {
                     BrianIcon(kind: .folder, size: 12.5, strokeWidth: 1.65)
-                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .foregroundStyle(model.sharedLocalFolder != nil && model.settings?.mode == .remote ? BrianTheme.accent : BrianTheme.secondaryInk)
                     Text(folderDisplayName)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(BrianTheme.ink.opacity(0.85))
@@ -867,15 +881,23 @@ struct ContentView: View {
                 }
                 .contentShape(Rectangle())
             }
+            .menuStyle(.button)
             .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
 
             Spacer()
 
             modelPicker
 
-            Text(model.settings?.mode == .remote ? "Remote" : "Local")
-                .font(.system(size: 12.5))
-                .foregroundStyle(BrianTheme.secondaryInk)
+            Button {
+                showsConnectionPopover = true
+            } label: {
+                Text(model.settings?.mode == .remote ? "Remote" : "Local")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
     }
@@ -917,14 +939,40 @@ struct ContentView: View {
 
     // MARK: - Helpers
 
-    private var folderDisplayName: String {
+    private var activeComposerFolder: URL? {
         if model.settings?.mode == .remote {
-            return model.remoteAddress.isEmpty ? "Remote host" : model.remoteAddress
+            return model.sharedLocalFolder
         }
         let path = model.workingDirectoryPath
-        guard !path.isEmpty else { return "Project or folder" }
+        return path.isEmpty ? nil : URL(fileURLWithPath: path)
+    }
+
+    private var folderDisplayName: String {
+        if model.settings?.mode == .remote {
+            if let shared = model.sharedLocalFolder {
+                let last = shared.lastPathComponent
+                return last.isEmpty ? shared.path : last
+            }
+            return "Share folder"
+        }
+        let path = model.workingDirectoryPath
+        guard !path.isEmpty else { return "Choose folder" }
         let last = URL(fileURLWithPath: path).lastPathComponent
         return last.isEmpty ? path : last
+    }
+
+    private func chooseComposerFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = model.settings?.mode == .remote ? "Share" : "Choose"
+        panel.message = model.settings?.mode == .remote
+            ? "Pick a folder on this Mac to share with your remote Brian."
+            : "Pick a folder for Brian to work in."
+        if panel.runModal() == .OK, let url = panel.url {
+            model.pickLocalFolder(url)
+        }
     }
 
     private func forkEntryID(forMessageAt index: Int) -> String? {
