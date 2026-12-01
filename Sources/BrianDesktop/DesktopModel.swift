@@ -159,6 +159,7 @@ final class DesktopModel: ObservableObject {
         guard let settings, !isBusy else { return }
         switch settings.mode {
         case .local:
+            pendingSessionFileToOpen = activeProject?.sessionFile ?? homeSessionFile
             startLocal()
         case .remote:
             startRemote()
