@@ -21,6 +21,7 @@ final class UpdateController: ObservableObject {
 
     let currentVersion: AppVersion
     private var didLaunchCheck = false
+    private var isRelaunching = false
     private var downloadTask: Task<Void, Never>?
     private var prepared: PreparedUpdate?
     private let downloader = UpdateDownloader()
@@ -73,10 +74,19 @@ final class UpdateController: ObservableObject {
     }
 
     func installAndRelaunch() {
-        guard let prepared else { return }
+        guard let prepared, !isRelaunching else { return }
         do {
             try UpdateLauncher.start(prepared: prepared)
-            NSApplication.shared.terminate(nil)
+            isRelaunching = true
+            showsPrompt = false
+            // AppKit ignores NSApp.terminate(nil) while a modal sheet is still attached.
+            // Dismiss the sheet first, request normal termination, and force-exit if a sheet still blocks it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                NSApplication.shared.terminate(nil)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                exit(0)
+            }
         } catch {
             phase = .failed(error.localizedDescription)
             showsPrompt = true
