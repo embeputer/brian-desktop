@@ -469,7 +469,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: Brian.dmg", text)
         self.assertIn("name: Brian.app.zip", text)
         self.assertIn("if-no-files-found: error", text)
-        self.assertEqual(text.count("startsWith(github.ref, 'refs/tags/v')"), 1)
+        self.assertEqual(text.count("startsWith(github.ref, 'refs/tags/v')"), 2)
         self.assertEqual(text.count("./Scripts/publish-release.sh"), 1)
         self.assertEqual(text.count("secrets.BRIAN_UPDATE_SIGNING_KEY"), 1)
         self.assertLess(text.index("Publish the GitHub release"), text.index("secrets.BRIAN_UPDATE_SIGNING_KEY"))
