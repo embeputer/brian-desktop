@@ -42,12 +42,50 @@ struct BrianDesktopApp: App {
 
         Settings {
             TabView {
+                GeneralSettingsView(model: model)
+                    .tabItem { Label("General", systemImage: "gearshape") }
                 AppearanceSettingsView()
                     .tabItem { Label("Appearance", systemImage: "paintbrush") }
                 QuickChatSettingsView(controller: quickChat)
                     .frame(width: 460, height: 380)
                     .tabItem { Label("Quick chat", systemImage: "bubble.left") }
             }
+        }
+    }
+}
+
+private struct GeneralSettingsView: View {
+    @ObservedObject var model: DesktopModel
+    @State private var confirmReset = false
+
+    var body: some View {
+        Form {
+            Section("Reset") {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Reset Brian Desktop")
+                            .font(.headline)
+                        Text("Clears connection settings, pins, goals, projects, appearance, and returns to the welcome screen. Your ~/.brian memory vault and CLI configuration are not touched.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Reset…", role: .destructive) {
+                        confirmReset = true
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440, height: 180)
+        .alert("Reset Brian Desktop?", isPresented: $confirmReset) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset Brian Desktop", role: .destructive) {
+                model.resetDesktop()
+            }
+        } message: {
+            Text("This resets Brian Desktop's saved connection, pins, goals, projects, appearance, and blob settings, and returns to first-launch setup. Your ~/.brian data on disk will stay intact.")
         }
     }
 }

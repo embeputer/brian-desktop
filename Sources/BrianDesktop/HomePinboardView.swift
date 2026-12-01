@@ -137,6 +137,13 @@ struct HomePinboardView: View {
                 },
                 onToggleNightly: { enabled in
                     model.setNightlyDreamEnabled(enabled)
+                },
+                onScoutNow: {
+                    showsDreamSheet = false
+                    model.runScoutNow()
+                },
+                onToggleProactiveScouting: { enabled in
+                    model.setProactiveScoutingEnabled(enabled)
                 }
             )
         }
@@ -571,13 +578,15 @@ private struct DreamSheet: View {
     @ObservedObject var pinboard: HomePinboardStore
     let onDreamNow: () -> Void
     let onToggleNightly: (Bool) -> Void
+    let onScoutNow: () -> Void
+    let onToggleProactiveScouting: (Bool) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 BrianMark(size: 28, state: .dreaming)
-                Text("Dreaming")
+                Text("Dreaming & Scouting")
                     .font(NewSpiritFont.font(size: 22))
                     .foregroundStyle(BrianTheme.ink)
                 Spacer()
@@ -601,6 +610,27 @@ private struct DreamSheet: View {
                 Toggle("", isOn: Binding(
                     get: { pinboard.nightlyDreamEnabled },
                     set: { onToggleNightly($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+            .padding(12)
+            .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Proactive scouting")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text("Scans memory & goals daily at 9:00 AM for concrete opportunities — stays quiet if nothing is worth interrupting")
+                        .font(.system(size: 12))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { pinboard.proactiveScoutingEnabled },
+                    set: { onToggleProactiveScouting($0) }
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -637,7 +667,8 @@ private struct DreamSheet: View {
             HStack {
                 Spacer()
                 BrianSecondaryButton(title: "Done") { dismiss() }
-                BrianPrimaryButton(title: "Dream now", disabled: pinboard.isDreaming, action: onDreamNow)
+                BrianSecondaryButton(title: pinboard.isScouting ? "Scouting…" : "Scout now", disabled: pinboard.isScouting || pinboard.isDreaming, action: onScoutNow)
+                BrianPrimaryButton(title: "Dream now", disabled: pinboard.isDreaming || pinboard.isScouting, action: onDreamNow)
             }
         }
         .padding(22)

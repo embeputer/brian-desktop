@@ -63,6 +63,12 @@ public struct ConnectionSettingsStore {
     public func markWelcomeSeen() {
         defaults.set(true, forKey: FirstLaunch.welcomeSeenKey)
     }
+
+    public func reset() {
+        defaults.removeObject(forKey: ConnectionSettings.storageKey)
+        defaults.removeObject(forKey: ConnectionSettings.legacyExecutableKey)
+        defaults.removeObject(forKey: FirstLaunch.welcomeSeenKey)
+    }
 }
 
 /// What the first launch shows. Welcome is recorded on its own, before a connection is chosen.

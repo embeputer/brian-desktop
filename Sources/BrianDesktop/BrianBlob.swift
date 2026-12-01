@@ -126,6 +126,15 @@ final class BrianBlobStore: ObservableObject {
         color = BrianBlobColor.allCases.randomElement() ?? .ink
     }
 
+    func reset() {
+        shape = .pebble
+        color = .ink
+        name = "Brian"
+        defaults.removeObject(forKey: shapeKey)
+        defaults.removeObject(forKey: colorKey)
+        defaults.removeObject(forKey: nameKey)
+    }
+
     static func projectIdentity(for id: UUID) -> (shape: BrianBlobShape, color: BrianBlobColor) {
         let bytes = withUnsafeBytes(of: id.uuid) { Array($0) }
         let shapes = BrianBlobShape.allCases

@@ -30,6 +30,7 @@ final class DesktopModel: ObservableObject {
     private var homeSessionFile: String?
     private var pendingSessionFileToOpen: String?
     private var dreamStartMessageCount: Int?
+    private var scoutStartMessageCount: Int?
     private var rpc: BrianSession?
     private var serve: ServeSession?
 
@@ -452,7 +453,7 @@ final class DesktopModel: ObservableObject {
     }
 
     func runDreamNow() {
-        guard !home.isDreaming else { return }
+        guard !home.isDreaming, !home.isScouting else { return }
         let prompt = HomePinboardStore.dreamPrompt(activeGoals: goals.goals)
         dreamStartMessageCount = snapshot.messages.count
         home.isDreaming = true
@@ -460,6 +461,78 @@ final class DesktopModel: ObservableObject {
             home.isDreaming = false
             dreamStartMessageCount = nil
         }
+    }
+
+    func runScoutNow() {
+        guard !home.isScouting, !home.isDreaming else { return }
+        let prompt = HomePinboardStore.scoutPrompt(activeGoals: goals.goals)
+        scoutStartMessageCount = snapshot.messages.count
+        home.isScouting = true
+        if !send(prompt) {
+            home.isScouting = false
+            scoutStartMessageCount = nil
+        }
+    }
+
+    func setProactiveScoutingEnabled(_ enabled: Bool) {
+        home.proactiveScoutingEnabled = enabled
+        guard settings?.mode != .remote, !executablePath.isEmpty else { return }
+        let routinePrompt = HomePinboardStore.proactiveScoutRoutinePrompt
+        let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
+        if enabled {
+            guard existing.isEmpty else { return }
+            workbench.perform(
+                .routinesAdd(text: routinePrompt, when: "tomorrow 9am", every: "daily", task: true),
+                executablePath: executablePath,
+                workingDirectory: workingDirectory
+            )
+        } else {
+            for routine in existing {
+                workbench.perform(
+                    .routinesRemove(id: routine.id),
+                    executablePath: executablePath,
+                    workingDirectory: workingDirectory
+                )
+            }
+        }
+    }
+
+    func resetDesktop() {
+        stopSessions()
+        remoteProbeGeneration += 1
+        isProbingRemote = false
+        store.reset()
+        home.reset()
+        goals.reset()
+        projectsStore.reset()
+        BrianBlobStore.shared.reset()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: AppearancePreference.solidKey)
+        defaults.removeObject(forKey: AppearancePreference.transparencyKey)
+        defaults.removeObject(forKey: AppearancePreference.blurKey)
+        defaults.removeObject(forKey: QuickChatController.enabledKey)
+        defaults.removeObject(forKey: QuickChatController.voiceKey)
+        defaults.removeObject(forKey: QuickChatController.speakKey)
+        defaults.removeObject(forKey: QuickChatController.screenshotKey)
+        settings = nil
+        welcomeSeen = false
+        isBusy = false
+        isChoosingConnection = false
+        needsConversationalSetup = false
+        dismissedConversationalSetup = false
+        setupError = nil
+        prompt = ""
+        executablePath = ""
+        remoteAddress = ""
+        remoteToken = ""
+        projects = []
+        activeProjectID = nil
+        workingDirectory = homeDirectory
+        homeSessionFile = nil
+        pendingSessionFileToOpen = nil
+        dreamStartMessageCount = nil
+        scoutStartMessageCount = nil
+        snapshot = .disconnected
     }
 
     func setNightlyDreamEnabled(_ enabled: Bool) {
@@ -573,6 +646,20 @@ final class DesktopModel: ObservableObject {
                 } else if case .failed = snapshot.phase {
                     self.home.isDreaming = false
                     self.dreamStartMessageCount = nil
+                }
+            }
+            if self.home.isScouting {
+                if self.snapshot.phase == .streaming, case .ready = snapshot.phase {
+                    let start = self.scoutStartMessageCount ?? snapshot.messages.count
+                    let newMessages = start <= snapshot.messages.count ? snapshot.messages.dropFirst(start) : snapshot.messages[...]
+                    if let reply = newMessages.last(where: { $0.role == .assistant })?.text {
+                        self.home.recordScoutOpportunity(output: reply)
+                    }
+                    self.home.isScouting = false
+                    self.scoutStartMessageCount = nil
+                } else if case .failed = snapshot.phase {
+                    self.home.isScouting = false
+                    self.scoutStartMessageCount = nil
                 }
             }
             self.snapshot = snapshot

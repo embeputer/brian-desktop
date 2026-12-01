@@ -61,5 +61,10 @@ final class ProjectsStore {
             defaults.removeObject(forKey: homeSessionKey)
         }
     }
+
+    func reset() {
+        defaults.removeObject(forKey: projectsKey)
+        defaults.removeObject(forKey: homeSessionKey)
+    }
 }
 #endif

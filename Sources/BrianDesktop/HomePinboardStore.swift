@@ -66,22 +66,32 @@ final class HomePinboardStore: ObservableObject {
             defaults.set(dreamTime, forKey: dreamTimeKey)
         }
     }
+    @Published var proactiveScoutingEnabled: Bool {
+        didSet {
+            defaults.set(proactiveScoutingEnabled, forKey: proactiveScoutKey)
+        }
+    }
     @Published var isDreaming = false
+    @Published var isScouting = false
 
     private let defaults: UserDefaults
     private let pinsKey = "brian.desktop.home.pins.v1"
     private let dreamsKey = "brian.desktop.home.dreams.v1"
     private let nightlyKey = "brian.desktop.dream.nightly.v1"
     private let dreamTimeKey = "brian.desktop.dream.time.v1"
+    private let proactiveScoutKey = "brian.desktop.scout.enabled.v1"
     private let importedRunsKey = "brian.desktop.dream.importedRuns.v1"
     private var importedRunIDs: [String] = []
 
     static let nightlyDreamRoutinePrompt = "Nightly dream: review recent conversations, memory, and skills in ~/.brian/agent/skills, distill durable facts into ~/.brian/memory, refine or tidy any skills worth updating, and write a concise morning briefing."
+    static let proactiveScoutRoutinePrompt = "Proactive scout: read all folders in ~/.brian/memory (including interests, people, projects, and life notes) and check for ONE concrete, high-signal, time-sensitive opportunity or action you can take for the user (an upcoming event, tournament, deadline, release, or follow-up). Never send generic advice or filler. If nothing passes a high bar, reply with exactly NOTHING_WORTH_INTERRUPTING. Otherwise reply with a short title on the first line, 2-3 sentences of specifics, and end with a concrete yes/no offer to act."
+    static let quietScoutSentinel = "NOTHING_WORTH_INTERRUPTING"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.nightlyDreamEnabled = defaults.bool(forKey: nightlyKey)
         self.dreamTime = defaults.string(forKey: dreamTimeKey) ?? "2:00 AM"
+        self.proactiveScoutingEnabled = defaults.bool(forKey: proactiveScoutKey)
         self.pins = Self.load([HomePin].self, from: defaults, key: pinsKey) ?? []
         self.dreams = Self.load([DreamEntry].self, from: defaults, key: dreamsKey) ?? []
         self.importedRunIDs = defaults.stringArray(forKey: importedRunsKey) ?? []
@@ -157,17 +167,48 @@ final class HomePinboardStore: ObservableObject {
     }
 
     @discardableResult
+    func recordScoutOpportunity(output: String, date: Date = Date()) -> HomePin? {
+        let clean = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if clean.localizedCaseInsensitiveContains(Self.quietScoutSentinel) {
+            return nil
+        }
+        let lines = clean
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let first = lines.first else { return nil }
+        let title = first.trimmingCharacters(in: CharacterSet(charactersIn: "#*_-• "))
+        let body = lines.count > 1 ? lines.dropFirst().joined(separator: "\n") : clean
+        let pin = HomePin(
+            kind: .nudge,
+            title: title.isEmpty ? "Opportunity found" : String(title.prefix(80)),
+            body: body,
+            actionPrompt: "Tell me more about this opportunity and go ahead if I say yes: \(title)",
+            pinned: true,
+            createdAt: date
+        )
+        pins.insert(pin, at: 0)
+        persistPins()
+        return pin
+    }
+
+    @discardableResult
     func importNightlyDreamRuns(_ runs: [RoutineRunSummary], routines: [RoutineSummary]) -> Int {
         let dreamRoutineIDs = Set(
             routines
                 .filter { $0.type == "task" && $0.payload == Self.nightlyDreamRoutinePrompt }
                 .map(\.id)
         )
-        guard !dreamRoutineIDs.isEmpty else { return 0 }
+        let scoutRoutineIDs = Set(
+            routines
+                .filter { $0.type == "task" && $0.payload == Self.proactiveScoutRoutinePrompt }
+                .map(\.id)
+        )
+        guard !dreamRoutineIDs.isEmpty || !scoutRoutineIDs.isEmpty else { return 0 }
         let seen = Set(importedRunIDs)
         let fresh = runs
             .filter {
-                dreamRoutineIDs.contains($0.routineId)
+                (dreamRoutineIDs.contains($0.routineId) || scoutRoutineIDs.contains($0.routineId))
                     && $0.status == "succeeded"
                     && !$0.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !seen.contains($0.id)
@@ -177,7 +218,11 @@ final class HomePinboardStore: ObservableObject {
         for run in fresh {
             let timestamp = run.finishedAt > 0 ? run.finishedAt : run.startedAt
             let date = timestamp > 0 ? Date(timeIntervalSince1970: timestamp / 1000.0) : Date()
-            recordDream(summary: run.output, date: date)
+            if dreamRoutineIDs.contains(run.routineId) {
+                recordDream(summary: run.output, date: date)
+            } else if scoutRoutineIDs.contains(run.routineId) {
+                recordScoutOpportunity(output: run.output, date: date)
+            }
             importedRunIDs.append(run.id)
         }
         if importedRunIDs.count > 50 {
@@ -185,6 +230,40 @@ final class HomePinboardStore: ObservableObject {
         }
         defaults.set(importedRunIDs, forKey: importedRunsKey)
         return fresh.count
+    }
+
+    static func scoutPrompt(activeGoals: [BrianGoal]) -> String {
+        var prompt = """
+        Run a Hark-style proactive scout pass:
+        1. Scan all folders in my memory vault (~/.brian/memory) — including interests, people, projects, and life notes, not just Agent/.
+        2. Look for ONE concrete, high-signal, time-sensitive opportunity or action you can take for me (e.g. an upcoming local event, tournament, release, deadline, or follow-up).
+        3. Never send generic advice, motivational fluff, or filler.
+        4. If nothing passes a high bar right now, reply with exactly: \(quietScoutSentinel)
+        5. Otherwise reply with a short title on the first line, 2-3 sentences explaining the specifics, and end with a concrete yes/no offer to take action for me.
+        """
+        let openGoals = activeGoals.filter { !$0.completed }
+        if !openGoals.isEmpty {
+            let list = openGoals.prefix(5).map { "- \($0.title)" }.joined(separator: "\n")
+            prompt += "\n\nActive goals:\n\(list)"
+        }
+        return prompt
+    }
+
+    func reset() {
+        pins = []
+        dreams = []
+        importedRunIDs = []
+        isDreaming = false
+        isScouting = false
+        nightlyDreamEnabled = false
+        proactiveScoutingEnabled = false
+        dreamTime = "2:00 AM"
+        defaults.removeObject(forKey: pinsKey)
+        defaults.removeObject(forKey: dreamsKey)
+        defaults.removeObject(forKey: nightlyKey)
+        defaults.removeObject(forKey: dreamTimeKey)
+        defaults.removeObject(forKey: proactiveScoutKey)
+        defaults.removeObject(forKey: importedRunsKey)
     }
 
     static func dreamPrompt(activeGoals: [BrianGoal]) -> String {

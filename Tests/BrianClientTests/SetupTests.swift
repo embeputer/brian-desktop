@@ -188,6 +188,11 @@ final class SetupTests: XCTestCase {
         store.markWelcomeSeen()
         XCTAssertTrue(store.hasSeenWelcome())
         XCTAssertNil(store.load())
+        store.save(ConnectionSettings(mode: .local, executablePath: "/opt/brian", remoteAddress: "", remoteToken: ""))
+        XCTAssertNotNil(store.load())
+        store.reset()
+        XCTAssertFalse(store.hasSeenWelcome())
+        XCTAssertNil(store.load())
         defaults.removePersistentDomain(forName: name)
     }
 

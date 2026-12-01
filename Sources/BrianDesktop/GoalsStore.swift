@@ -103,6 +103,11 @@ final class GoalsStore: ObservableObject {
         persist()
     }
 
+    func reset() {
+        goals = []
+        defaults.removeObject(forKey: key)
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(goals) {
             defaults.set(data, forKey: key)
