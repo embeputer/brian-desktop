@@ -893,6 +893,7 @@ private struct SkillPreset: Identifiable {
     let monogram: String
     let tagline: String
     let description: String
+    let instructions: String
 
     static let starter: [SkillPreset] = [
         SkillPreset(
@@ -900,42 +901,72 @@ private struct SkillPreset: Identifiable {
             name: "Morning Briefing",
             monogram: "MB",
             tagline: "Daily digest of memory & goals",
-            description: "Review recent memory notes, active goals, and upcoming routines, then produce a crisp morning briefing."
+            description: "Review recent memory notes, active goals, and upcoming routines, then produce a crisp morning briefing.",
+            instructions: """
+            1. Search recent notes in `~/.brian/memory` (especially `Agent/`, `Work/`, and `Life/`) for open commitments and upcoming deadlines.
+            2. Review any active goals and scheduled routines for today.
+            3. Reply with a short, scannable morning briefing (3-5 bullets max): top priorities, upcoming events/deadlines, and one suggested first action.
+            """
         ),
         SkillPreset(
             id: "meeting-notes",
             name: "Meeting Notes",
             monogram: "MN",
             tagline: "Structured summaries & action items",
-            description: "Turn raw meeting notes or transcripts into structured summaries, decisions, and follow-up action items."
+            description: "Turn raw meeting notes or transcripts into structured summaries, decisions, and follow-up action items.",
+            instructions: """
+            1. Read the raw notes or transcript provided by the user.
+            2. Summarize into three concise sections: **Summary** (2-3 sentences), **Decisions**, and **Action items** (owner + due date if mentioned).
+            3. Save any durable facts about attendees or decisions to `~/.brian/memory` (`People/` or the relevant project folder) without duplicating existing notes.
+            """
         ),
         SkillPreset(
             id: "weekly-review",
             name: "Weekly Review",
             monogram: "WR",
             tagline: "Reflect & prune stale memory",
-            description: "Review the past week's progress, update or prune stale memory notes, and propose next week's top priorities."
+            description: "Review the past week's progress, update or prune stale memory notes, and propose next week's top priorities.",
+            instructions: """
+            1. Inspect recent conversations, active goals, and memory notes updated this week.
+            2. Highlight key wins, unfinished commitments, and any memory notes that look stale or duplicated.
+            3. Propose 3 concrete priorities for the coming week and ask the user to confirm before pruning any notes.
+            """
         ),
         SkillPreset(
             id: "deep-research",
             name: "Deep Research",
             monogram: "DR",
             tagline: "Investigate & save cited notes",
-            description: "Research a topic thoroughly, synthesize key findings with sources, and save a concise note to memory."
+            description: "Research a topic thoroughly, synthesize key findings with sources, and save a concise note to memory.",
+            instructions: """
+            1. Break the user's question into 2-4 concrete sub-questions and gather primary sources or authoritative references.
+            2. Synthesize the findings clearly, separating verified facts from open questions or trade-offs, with inline source links.
+            3. Offer to save a concise reference note in `~/.brian/memory` with relevant tags and sources.
+            """
         ),
         SkillPreset(
             id: "draft-reply",
             name: "Draft Reply",
             monogram: "RE",
             tagline: "Write replies in your voice",
-            description: "Draft concise, natural replies in the user's voice using relevant context from People/ memory notes."
+            description: "Draft concise, natural replies in the user's voice using relevant context from People/ memory notes.",
+            instructions: """
+            1. Check `Agent/Personality.md` and any matching `People/` note for context and tone with the recipient.
+            2. Draft a concise, natural reply that directly addresses the message without filler.
+            3. Present the draft for review and never send it externally without explicit confirmation.
+            """
         ),
         SkillPreset(
             id: "code-review",
             name: "Code Review",
             monogram: "CR",
             tagline: "Check diffs for bugs & edge cases",
-            description: "Review a git diff or pull request for correctness bugs, edge cases, security issues, and clarity."
+            description: "Review a git diff or pull request for correctness bugs, edge cases, security issues, and clarity.",
+            instructions: """
+            1. Inspect the full diff and surrounding context of changed files before commenting.
+            2. Prioritize correctness bugs, regressions, race conditions, and security issues over style nits.
+            3. Report each finding with file/line reference, concrete failure scenario, and a minimal suggested fix.
+            """
         ),
     ]
 }
@@ -1018,7 +1049,14 @@ private struct SkillsSection: View {
                                     .background(BrianTheme.surface, in: Capsule())
                             } else {
                                 BrianSecondaryButton(title: "Add", disabled: workbench.busy) {
-                                    perform(.skillNew(name: preset.id, description: preset.description))
+                                    workbench.installStarterSkill(
+                                        id: preset.id,
+                                        title: preset.name,
+                                        description: preset.description,
+                                        instructions: preset.instructions,
+                                        executablePath: model.executablePath,
+                                        workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                                    )
                                 }
                             }
                         }

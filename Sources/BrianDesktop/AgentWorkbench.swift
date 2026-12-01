@@ -27,6 +27,61 @@ final class AgentWorkbench: ObservableObject {
         run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
     }
 
+    func installStarterSkill(
+        id: String,
+        title: String,
+        description: String,
+        instructions: String,
+        executablePath: String,
+        workingDirectory: URL
+    ) {
+        let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else {
+            notice = "Brian is not running on this Mac."
+            return
+        }
+        guard !busy else { return }
+        busy = true
+        let environment = ProcessInfo.processInfo.environment
+        DispatchQueue.global(qos: .userInitiated).async {
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
+            var commandNotice: String?
+            do {
+                let output = try client.run(.skillNew(name: id, description: description))
+                commandNotice = Self.describe(output)
+            } catch {
+                commandNotice = error.localizedDescription
+            }
+            var catalog = client.loadCatalog()
+            if let skill = catalog.skills.first(where: { $0.name.lowercased() == id.lowercased() }),
+               !skill.filePath.isEmpty
+            {
+                let escapedDescription = description
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                let markdown = """
+                ---
+                name: \(id)
+                description: "\(escapedDescription)"
+                ---
+
+                # \(title)
+
+                \(instructions)
+                """
+                do {
+                    try markdown.write(to: URL(fileURLWithPath: skill.filePath), atomically: true, encoding: .utf8)
+                    catalog = client.loadCatalog()
+                } catch {
+                    commandNotice = error.localizedDescription
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.apply(catalog: catalog, commandNotice: commandNotice)
+            }
+        }
+    }
+
     func capture(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
         run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: false)
     }
