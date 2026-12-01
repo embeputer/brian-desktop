@@ -178,6 +178,7 @@ final class DesktopModel: ObservableObject {
             return
         }
         if let serve {
+            guard snapshot.phase == .ready else { return }
             serve.sendPrompt(text)
             prompt = ""
         }
@@ -185,6 +186,9 @@ final class DesktopModel: ObservableObject {
 
     /// Whether prompts can carry images. Only the local RPC session takes them.
     var supportsImages: Bool { rpc != nil }
+
+    /// Whether follow-up prompts can be steered while a turn is already streaming.
+    var supportsStreamingSteer: Bool { rpc != nil }
 
     /// Send a prompt from outside the main composer (the quick chat). Returns whether it went out.
     @discardableResult
@@ -201,6 +205,7 @@ final class DesktopModel: ObservableObject {
             }
         }
         if let serve {
+            guard snapshot.phase == .ready else { return false }
             serve.sendPrompt(trimmed)
             return true
         }

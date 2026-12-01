@@ -675,8 +675,9 @@ struct ContentView: View {
     private func composerCard(placeholder: String) -> some View {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let isStreaming = model.snapshot.phase == .streaming
-        let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || isStreaming)
-        let activePlaceholder = isStreaming ? "Send a follow-up while Brian works…" : placeholder
+        let canSteer = isStreaming && model.supportsStreamingSteer
+        let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || canSteer)
+        let activePlaceholder = canSteer ? "Send a follow-up while Brian works…" : placeholder
         return VStack(alignment: .leading, spacing: 10) {
             if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
                 HStack(spacing: 6) {
@@ -817,6 +818,7 @@ struct ContentView: View {
     private func submitComposer() {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard model.snapshot.phase == .ready || (model.snapshot.phase == .streaming && model.supportsStreamingSteer) else { return }
         if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
             let bodyPart = pin.body.isEmpty ? "" : "\n\(pin.body)"
             let composed = "[Replying to \(pin.kind.rawValue): \(pin.title)\(bodyPart)]\n\n\(trimmed)"
