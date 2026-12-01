@@ -61,7 +61,18 @@ jobs:
             echo "release_tag must look like v0.1.1 (got: $RELEASE_TAG)" >&2
             exit 1
           fi
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${RELEASE_TAG#v}" Scripts/Info.plist
+          version="${RELEASE_TAG#v}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${version}" Scripts/Info.plist
+          python3 -c '
+          import re, sys
+          from pathlib import Path
+          p = Path("Sources/BrianClient/ReleaseFeed.swift")
+          text = p.read_text(encoding="utf-8")
+          updated, n = re.subn(r"AppVersion\(version:\s*\"[^\"]+\"", f"AppVersion(version: \"{sys.argv[1]}\"", text, count=1)
+          if n != 1:
+              sys.exit("Could not update AppVersion.packaged in ReleaseFeed.swift")
+          p.write_text(updated, encoding="utf-8")
+          ' "$version"
 
       - name: Run Swift tests
         run: swift test
