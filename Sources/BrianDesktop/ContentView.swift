@@ -913,16 +913,21 @@ struct ContentView: View {
         guard index < messages.count, messages[index].role == .assistant else { return nil }
         let points = model.snapshot.forkPoints
         guard !points.isEmpty else { return nil }
-        // Match the preceding user turn's prompt text to its RPC fork point.
-        if let userMsg = messages[..<index].last(where: { $0.role == .user }) {
-            let trimmed = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let match = points.last(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) {
-                return match.entryID
-            }
-            let userTurnIndex = messages[...index].filter { $0.role == .user }.count - 1
-            if userTurnIndex >= 0 && userTurnIndex < points.count {
-                return points[userTurnIndex].entryID
-            }
+        let priorUsers = messages[..<index].filter { $0.role == .user }
+        guard let userMsg = priorUsers.last else { return points.last?.entryID }
+        let userTurnIndex = priorUsers.count - 1
+        let trimmed = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if userTurnIndex < points.count,
+           points[userTurnIndex].text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+            return points[userTurnIndex].entryID
+        }
+        let occurrence = priorUsers.filter { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }.count - 1
+        let matchingPoints = points.filter { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }
+        if occurrence >= 0 && occurrence < matchingPoints.count {
+            return matchingPoints[occurrence].entryID
+        }
+        if userTurnIndex < points.count {
+            return points[userTurnIndex].entryID
         }
         return points.last?.entryID
     }
