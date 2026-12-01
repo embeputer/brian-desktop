@@ -29,6 +29,7 @@ final class DesktopModel: ObservableObject {
     private var workingDirectory: URL
     private var homeSessionFile: String?
     private var pendingSessionFileToOpen: String?
+    private var dreamStartMessageCount: Int?
     private var rpc: BrianSession?
     private var serve: ServeSession?
 
@@ -401,9 +402,11 @@ final class DesktopModel: ObservableObject {
     func runDreamNow() {
         guard !home.isDreaming else { return }
         let prompt = HomePinboardStore.dreamPrompt(activeGoals: goals.goals)
+        dreamStartMessageCount = snapshot.messages.count
         home.isDreaming = true
         if !send(prompt) {
             home.isDreaming = false
+            dreamStartMessageCount = nil
         }
     }
 
@@ -497,13 +500,17 @@ final class DesktopModel: ObservableObject {
             guard let self else { return }
             if self.home.isDreaming {
                 if self.snapshot.phase == .streaming, case .ready = snapshot.phase {
-                    if let reply = snapshot.messages.last(where: { $0.role == .assistant })?.text,
+                    let start = self.dreamStartMessageCount ?? snapshot.messages.count
+                    let newMessages = start <= snapshot.messages.count ? snapshot.messages.dropFirst(start) : snapshot.messages[...]
+                    if let reply = newMessages.last(where: { $0.role == .assistant })?.text,
                        !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.home.recordDream(summary: reply)
                     }
                     self.home.isDreaming = false
+                    self.dreamStartMessageCount = nil
                 } else if case .failed = snapshot.phase {
                     self.home.isDreaming = false
+                    self.dreamStartMessageCount = nil
                 }
             }
             self.snapshot = snapshot
