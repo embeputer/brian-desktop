@@ -401,6 +401,9 @@ final class DesktopModel: ObservableObject {
 
     func completeConversationalSetup() {
         needsConversationalSetup = false
+        if settings?.mode != .remote, !executablePath.isEmpty {
+            openRPC(executable: URL(fileURLWithPath: executablePath))
+        }
         refreshSurface()
     }
 
