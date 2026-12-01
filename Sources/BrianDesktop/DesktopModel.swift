@@ -43,6 +43,7 @@ final class DesktopModel: ObservableObject {
         workingDirectory = homeDirectory
         projects = projectsStore.loadProjects()
         homeSessionFile = projectsStore.loadHomeSessionFile()
+        pendingSessionFileToOpen = homeSessionFile
         if let saved = store.load() {
             settings = saved
             executablePath = saved.executablePath
@@ -419,11 +420,21 @@ final class DesktopModel: ObservableObject {
 
     private func openRPC(executable: URL) {
         stopSessions()
-        let configuration = BrianLaunchConfiguration.fromEnvironment(
-            executableURL: executable,
-            environment: ProcessInfo.processInfo.environment,
-            workingDirectory: workingDirectory
-        )
+        let environment = ProcessInfo.processInfo.environment
+        let configuration: BrianLaunchConfiguration
+        if let raw = environment["BRIAN_ARGS"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            configuration = BrianLaunchConfiguration.fromEnvironment(
+                executableURL: executable,
+                environment: environment,
+                workingDirectory: workingDirectory
+            )
+        } else {
+            configuration = BrianLaunchConfiguration.rpcChild(
+                executableURL: executable,
+                extraArguments: [],
+                workingDirectory: workingDirectory
+            )
+        }
         let session = BrianSession(configuration: configuration)
         session.surfacesDialogs = true
         session.onChange = { [weak self] snapshot in
