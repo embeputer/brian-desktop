@@ -101,6 +101,24 @@ public struct RoutineSummary: Equatable, Sendable, Identifiable {
     }
 }
 
+public struct RoutineRunSummary: Equatable, Sendable, Identifiable {
+    public var routineId: String
+    public var startedAt: Double
+    public var finishedAt: Double
+    public var status: String
+    public var output: String
+
+    public var id: String { "\(routineId)-\(Int64(startedAt))" }
+
+    public init(routineId: String, startedAt: Double, finishedAt: Double, status: String, output: String) {
+        self.routineId = routineId
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.status = status
+        self.output = output
+    }
+}
+
 public struct McpServerSummary: Equatable, Sendable, Identifiable {
     public var name: String
     public var scope: String
@@ -165,6 +183,7 @@ public struct BrianCatalog: Equatable, Sendable {
     public var notes: [MemoryNoteSummary]
     public var folders: [MemoryFolder]
     public var routines: [RoutineSummary]
+    public var routineRuns: [RoutineRunSummary]
     public var mcp: McpCatalog
     public var defaultModel: String?
     public var providers: [ProviderAuth]
@@ -176,6 +195,7 @@ public struct BrianCatalog: Equatable, Sendable {
         notes: [MemoryNoteSummary],
         folders: [MemoryFolder],
         routines: [RoutineSummary],
+        routineRuns: [RoutineRunSummary] = [],
         mcp: McpCatalog,
         defaultModel: String?,
         providers: [ProviderAuth],
@@ -186,6 +206,7 @@ public struct BrianCatalog: Equatable, Sendable {
         self.notes = notes
         self.folders = folders
         self.routines = routines
+        self.routineRuns = routineRuns
         self.mcp = mcp
         self.defaultModel = defaultModel
         self.providers = providers
@@ -211,6 +232,7 @@ public enum BrianCliCommand: Equatable, Sendable {
     case routinesPause(id: String)
     case routinesResume(id: String)
     case routinesHistory(id: String?)
+    case routinesHistoryJson(id: String?)
     case routinesRun(id: String)
     case mcpList
     case mcpAddCommand(name: String, command: [String])
@@ -294,6 +316,8 @@ public enum BrianCli {
             return ["routines", "resume", try required(id, label: "a routine id")]
         case .routinesHistory(let id):
             return ["routines", "history"] + (nonEmpty(id).map { [$0] } ?? [])
+        case .routinesHistoryJson(let id):
+            return ["routines", "history"] + (nonEmpty(id).map { [$0] } ?? []) + ["--json"]
         case .routinesRun(let id):
             return ["routines", "run", try required(id, label: "a routine id")]
         case .mcpList:
@@ -447,6 +471,23 @@ public enum BrianCli {
         }
     }
 
+    public static func routineRuns(from stdout: String) -> [RoutineRunSummary]? {
+        guard let items = array(from: stdout) else { return nil }
+        return items.compactMap { item -> RoutineRunSummary? in
+            guard let object = JSONLookup.object(item),
+                  let routineId = JSONLookup.string(object["routineId"]) else { return nil }
+            let startedAt = (object["startedAt"] as? NSNumber)?.doubleValue ?? Double(JSONLookup.int(object["startedAt"]) ?? 0)
+            let finishedAt = (object["finishedAt"] as? NSNumber)?.doubleValue ?? Double(JSONLookup.int(object["finishedAt"]) ?? 0)
+            return RoutineRunSummary(
+                routineId: routineId,
+                startedAt: startedAt,
+                finishedAt: finishedAt,
+                status: JSONLookup.string(object["status"]) ?? "",
+                output: JSONLookup.string(object["output"]) ?? ""
+            )
+        }
+    }
+
     public static func mcp(from stdout: String) -> McpCatalog? {
         guard let object = object(from: stdout), let servers = JSONLookup.array(object["servers"]) else { return nil }
         let parsed = servers.compactMap { item -> McpServerSummary? in
@@ -581,6 +622,10 @@ public final class BrianCliClient {
         let notes = parsed(.memoryList(folder: nil), fallback: "Couldn't list memory.") { BrianCli.notes(from: $0) } ?? []
         let folders = parsed(.memoryFolders, fallback: "Couldn't list memory folders.") { BrianCli.folders(from: $0) } ?? []
         let routines = parsed(.routinesList, fallback: "Couldn't list routines.") { BrianCli.routines(from: $0) } ?? []
+        let routineRuns: [RoutineRunSummary] = {
+            guard let output = try? run(.routinesHistoryJson(id: nil)), output.status == 0 else { return [] }
+            return BrianCli.routineRuns(from: output.stdout) ?? []
+        }()
         let mcp = parsed(.mcpList, fallback: "Couldn't list MCP servers.") { BrianCli.mcp(from: $0) }
             ?? McpCatalog(servers: [], errors: [], note: nil)
         let defaultModel = parsed(.model, fallback: "Couldn't read the default model.") { stdout in
@@ -598,6 +643,7 @@ public final class BrianCliClient {
             notes: notes,
             folders: folders,
             routines: routines,
+            routineRuns: routineRuns,
             mcp: mcp,
             defaultModel: defaultModel?.isEmpty == true ? nil : defaultModel,
             providers: providers,

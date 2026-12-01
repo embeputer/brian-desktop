@@ -18,6 +18,7 @@ private enum BrianTabMode: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @ObservedObject var model: DesktopModel
+    @ObservedObject private var blobStore = BrianBlobStore.shared
     @EnvironmentObject private var quickChat: QuickChatController
     @Environment(\.openWindow) private var openWindow
     @State private var showsSidebar = true
@@ -170,7 +171,7 @@ struct ContentView: View {
                 let homeActive = destination == .chat && model.activeProjectID == nil
                 HStack(spacing: 9) {
                     BrianMark(size: 20, state: brianBlobState)
-                    Text("Brian")
+                    Text(blobStore.displayName)
                         .font(.system(size: 13.5, weight: homeActive ? .semibold : .medium))
                         .foregroundStyle(BrianTheme.ink)
                     Spacer()
@@ -322,7 +323,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 5) {
-                                Text("Brian")
+                                Text(blobStore.displayName)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(BrianTheme.ink)
                                 Circle()
@@ -677,7 +678,7 @@ struct ContentView: View {
         let isStreaming = model.snapshot.phase == .streaming
         let canSteer = isStreaming && model.supportsStreamingSteer
         let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || canSteer)
-        let activePlaceholder = canSteer ? "Send a follow-up while Brian works…" : placeholder
+        let activePlaceholder = canSteer ? "Send a follow-up while \(blobStore.displayName) works…" : placeholder
         return VStack(alignment: .leading, spacing: 10) {
             if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
                 HStack(spacing: 6) {

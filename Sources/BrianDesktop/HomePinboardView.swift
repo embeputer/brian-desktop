@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HomePinboardView: View {
     @ObservedObject var model: DesktopModel
+    @ObservedObject private var blobStore = BrianBlobStore.shared
     @ObservedObject var pinboard: HomePinboardStore
     @ObservedObject var goals: GoalsStore
     @ObservedObject var workbench: AgentWorkbench
@@ -194,7 +195,7 @@ struct HomePinboardView: View {
             Text("Your pinboard is clear")
                 .font(.system(size: 14.5, weight: .medium))
                 .foregroundStyle(BrianTheme.ink)
-            Text("Brian pins dream briefings, open follow-ups, and active priorities here.")
+            Text("\(blobStore.displayName) pins dream briefings, open follow-ups, and active priorities here.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(BrianTheme.secondaryInk)
                 .multilineTextAlignment(.center)

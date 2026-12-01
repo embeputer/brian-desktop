@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import BrianClient
 import Foundation
 import SwiftUI
@@ -23,6 +24,7 @@ final class ConversationalSetupState: ObservableObject {
         case occupation
         case about
         case voice
+        case provider
         case wake
         case applying
         case finished
@@ -32,7 +34,7 @@ final class ConversationalSetupState: ObservableObject {
             switch self {
             case .nickname, .email, .occupation, .about, .voice:
                 return true
-            case .name, .wake, .applying, .finished, .failed:
+            case .name, .provider, .wake, .applying, .finished, .failed:
                 return false
             }
         }
@@ -45,7 +47,7 @@ final class ConversationalSetupState: ObservableObject {
             case .occupation: return "Work, school, what you're building…"
             case .about: return "Anything helpful for Brian to know…"
             case .voice: return "e.g. concise and direct, casual, warm…"
-            case .wake, .applying, .finished, .failed: return ""
+            case .provider, .wake, .applying, .finished, .failed: return ""
             }
         }
     }
@@ -58,6 +60,8 @@ final class ConversationalSetupState: ObservableObject {
         )
     ]
     @Published var draft = ""
+    @Published var connectedProviders: Set<String> = []
+    @Published var waitingForProvider: String?
 
     private var name = ""
     private var nickname: String?
@@ -66,6 +70,7 @@ final class ConversationalSetupState: ObservableObject {
     private var about: String?
     private var voice: String?
     private var wakeChoice = true
+    private var authPollTimer: Timer?
 
     func submitDraft() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -122,13 +127,116 @@ final class ConversationalSetupState: ObservableObject {
             ))
         case .voice:
             voice = value
-            step = .wake
+            step = .provider
             messages.append(ConversationalSetupMessage(
                 role: .brian,
-                text: "Last thing — want me to stay awake in the background so routines, audit, and messaging keep running when this window is closed?"
+                text: "Next, let's connect an AI provider. You can sign in with Grok (xAI) or ChatGPT Codex via OAuth, or connect another provider in Terminal."
             ))
-        case .wake, .applying, .finished, .failed:
+        case .provider, .wake, .applying, .finished, .failed:
             break
+        }
+    }
+
+    func refreshProviderAuth(model: DesktopModel) {
+        let executablePath = model.executablePath
+        guard !executablePath.isEmpty else { return }
+        let workingDirectory = URL(fileURLWithPath: model.workingDirectoryPath)
+        let environment = ProcessInfo.processInfo.environment
+        DispatchQueue.global(qos: .userInitiated).async {
+            let client = BrianCliClient(
+                executable: URL(fileURLWithPath: executablePath),
+                workingDirectory: workingDirectory,
+                environment: environment,
+                runner: ProcessCommandRunner()
+            )
+            var found: Set<String> = []
+            for provider in BrianCli.connectionProviders {
+                if let output = try? client.run(.authCheck(provider: provider)),
+                   let auth = BrianCli.auth(from: output.stdout),
+                   auth.status == "ok" {
+                    found.insert(provider)
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.connectedProviders = found
+                if let waiting = self.waitingForProvider, found.contains(waiting) {
+                    self.waitingForProvider = nil
+                    self.stopPollingAuth()
+                }
+            }
+        }
+    }
+
+    func startProviderSignIn(_ provider: String?, model: DesktopModel) {
+        let executablePath = model.executablePath
+        guard !executablePath.isEmpty else { return }
+        Self.launchConnectInTerminal(executablePath: executablePath, provider: provider)
+        if let provider {
+            waitingForProvider = provider
+            startPollingAuth(model: model)
+        }
+    }
+
+    func finishProviderStep() {
+        stopPollingAuth()
+        waitingForProvider = nil
+        let label: String
+        if connectedProviders.contains("xai") && connectedProviders.contains("openai-codex") {
+            label = "Connected Grok and ChatGPT Codex"
+        } else if connectedProviders.contains("xai") {
+            label = "Connected Grok (xAI)"
+        } else if connectedProviders.contains("openai-codex") {
+            label = "Connected ChatGPT Codex"
+        } else {
+            label = "Skip for now"
+        }
+        messages.append(ConversationalSetupMessage(role: .user, text: label))
+        step = .wake
+        messages.append(ConversationalSetupMessage(
+            role: .brian,
+            text: "Last thing — want me to stay awake in the background so routines, audit, and messaging keep running when this window is closed?"
+        ))
+    }
+
+    private func startPollingAuth(model: DesktopModel) {
+        stopPollingAuth()
+        authPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshProviderAuth(model: model)
+            }
+        }
+    }
+
+    func stopPollingAuth() {
+        authPollTimer?.invalidate()
+        authPollTimer = nil
+    }
+
+    static func launchConnectInTerminal(executablePath: String, provider: String?) {
+        let escapedPath = executablePath.replacingOccurrences(of: "'", with: "'\\''")
+        let providerArg: String
+        if let provider, !provider.isEmpty {
+            let escapedProvider = provider.replacingOccurrences(of: "'", with: "'\\''")
+            providerArg = " '\(escapedProvider)'"
+        } else {
+            providerArg = ""
+        }
+        let script = """
+        #!/bin/sh
+        clear
+        '\(escapedPath)' connect\(providerArg)
+        echo ""
+        echo "Done. You can close this window and return to Brian Desktop."
+        """
+        let filename = "brian-connect-\(UUID().uuidString.prefix(8)).command"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            NSWorkspace.shared.open(url)
+        } catch {
+            // Fall back silently if temp script cannot be created
         }
     }
 
@@ -233,7 +341,40 @@ struct ConversationalSetupView: View {
                                 .id(message.id)
                         }
 
-                        if state.step == .wake {
+                        if state.step == .provider {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 8) {
+                                    let xaiConnected = state.connectedProviders.contains("xai")
+                                    let codexConnected = state.connectedProviders.contains("openai-codex")
+                                    BrianPrimaryButton(title: xaiConnected ? "Grok connected" : "Sign in with Grok") {
+                                        state.startProviderSignIn("xai", model: model)
+                                    }
+                                    BrianSecondaryButton(title: codexConnected ? "Codex connected" : "Sign in with ChatGPT Codex") {
+                                        state.startProviderSignIn("openai-codex", model: model)
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    BrianSecondaryButton(title: "Other provider / API key") {
+                                        state.startProviderSignIn(nil, model: model)
+                                    }
+                                    BrianSecondaryButton(title: state.connectedProviders.isEmpty ? "Skip for now" : "Continue") {
+                                        state.finishProviderStep()
+                                    }
+                                }
+                                if state.waitingForProvider != nil {
+                                    HStack(spacing: 6) {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                        Text("Finish sign-in in Terminal & your browser — Brian will detect it automatically.")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                    }
+                                }
+                            }
+                            .padding(.leading, 28)
+                            .id("provider-actions")
+                            .onAppear { state.refreshProviderAuth(model: model) }
+                        } else if state.step == .wake {
                             HStack(spacing: 8) {
                                 BrianPrimaryButton(title: "Yes, keep Brian awake") {
                                     state.chooseWake(true, model: model)
@@ -298,13 +439,14 @@ struct ConversationalSetupView: View {
         }
         .background(BrianTheme.canvas)
         .onAppear { inputFocused = true }
+        .onDisappear { state.stopPollingAuth() }
     }
 
     private var showsComposer: Bool {
         switch state.step {
         case .name, .nickname, .email, .occupation, .about, .voice:
             return true
-        case .wake, .applying, .finished, .failed:
+        case .provider, .wake, .applying, .finished, .failed:
             return false
         }
     }

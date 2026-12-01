@@ -887,51 +887,155 @@ private struct CommandsSection: View {
     }
 }
 
+private struct SkillPreset: Identifiable {
+    let id: String
+    let name: String
+    let monogram: String
+    let tagline: String
+    let description: String
+
+    static let starter: [SkillPreset] = [
+        SkillPreset(
+            id: "morning-briefing",
+            name: "Morning Briefing",
+            monogram: "MB",
+            tagline: "Daily digest of memory & goals",
+            description: "Review recent memory notes, active goals, and upcoming routines, then produce a crisp morning briefing."
+        ),
+        SkillPreset(
+            id: "meeting-notes",
+            name: "Meeting Notes",
+            monogram: "MN",
+            tagline: "Structured summaries & action items",
+            description: "Turn raw meeting notes or transcripts into structured summaries, decisions, and follow-up action items."
+        ),
+        SkillPreset(
+            id: "weekly-review",
+            name: "Weekly Review",
+            monogram: "WR",
+            tagline: "Reflect & prune stale memory",
+            description: "Review the past week's progress, update or prune stale memory notes, and propose next week's top priorities."
+        ),
+        SkillPreset(
+            id: "deep-research",
+            name: "Deep Research",
+            monogram: "DR",
+            tagline: "Investigate & save cited notes",
+            description: "Research a topic thoroughly, synthesize key findings with sources, and save a concise note to memory."
+        ),
+        SkillPreset(
+            id: "draft-reply",
+            name: "Draft Reply",
+            monogram: "RE",
+            tagline: "Write replies in your voice",
+            description: "Draft concise, natural replies in the user's voice using relevant context from People/ memory notes."
+        ),
+        SkillPreset(
+            id: "code-review",
+            name: "Code Review",
+            monogram: "CR",
+            tagline: "Check diffs for bugs & edge cases",
+            description: "Review a git diff or pull request for correctness bugs, edge cases, security issues, and clarity."
+        ),
+    ]
+}
+
 private struct SkillsSection: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
     var onAddSkill: (() -> Void)? = nil
 
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             Text("Invoke any installed skill in chat with /skill:name.")
                 .font(.system(size: 13))
                 .foregroundStyle(BrianTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if workbench.skills.isEmpty {
-                VStack(spacing: 10) {
-                    BrianIcon(kind: .integrations, size: 24, strokeWidth: 1.4)
-                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
-                    Text("No skills installed")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(BrianTheme.ink)
-                    Text("Install a SKILL.md or scaffold a new skill to reuse workflows.")
-                        .font(.system(size: 12.5))
+            if !workbench.skills.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Installed")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(BrianTheme.secondaryInk)
-                    if let onAddSkill {
-                        BrianSecondaryButton(title: "Add skill", icon: .plus, action: onAddSkill)
-                            .padding(.top, 4)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(workbench.skills.enumerated()), id: \.element.id) { index, skill in
-                        SkillRow(
-                            skill: skill,
-                            onUse: { model.insertCommand("skill:\(skill.name)") },
-                            onShow: { capture(.skillShow(name: skill.name)) },
-                            onRemove: { perform(.skillRemove(name: skill.name)) }
-                        )
-                        if index < workbench.skills.count - 1 {
-                            Rectangle().fill(BrianTheme.border).frame(height: 1)
+                    VStack(spacing: 0) {
+                        ForEach(Array(workbench.skills.enumerated()), id: \.element.id) { index, skill in
+                            SkillRow(
+                                skill: skill,
+                                onUse: { model.insertCommand("skill:\(skill.name)") },
+                                onShow: { capture(.skillShow(name: skill.name)) },
+                                onRemove: { perform(.skillRemove(name: skill.name)) }
+                            )
+                            if index < workbench.skills.count - 1 {
+                                Rectangle().fill(BrianTheme.border).frame(height: 1)
+                            }
                         }
                     }
                 }
             }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Starter skills")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(SkillPreset.starter) { preset in
+                        let installed = isInstalled(preset)
+                        HStack(spacing: 10) {
+                            Text(preset.monogram)
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(BrianTheme.ink)
+                                .frame(width: 30, height: 30)
+                                .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                                )
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(preset.name)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(BrianTheme.ink)
+                                Text(preset.tagline)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if installed {
+                                Text("Added")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(BrianTheme.surface, in: Capsule())
+                            } else {
+                                BrianSecondaryButton(title: "Add", disabled: workbench.busy) {
+                                    perform(.skillNew(name: preset.id, description: preset.description))
+                                }
+                            }
+                        }
+                        .padding(11)
+                        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    private func isInstalled(_ preset: SkillPreset) -> Bool {
+        workbench.skills.contains { $0.name.lowercased() == preset.id.lowercased() }
     }
 
     private func perform(_ command: BrianCliCommand) {

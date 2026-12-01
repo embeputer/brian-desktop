@@ -1,4 +1,5 @@
 #if os(macOS)
+import BrianClient
 import Foundation
 
 struct HomePin: Identifiable, Codable, Equatable {
@@ -72,6 +73,10 @@ final class HomePinboardStore: ObservableObject {
     private let dreamsKey = "brian.desktop.home.dreams.v1"
     private let nightlyKey = "brian.desktop.dream.nightly.v1"
     private let dreamTimeKey = "brian.desktop.dream.time.v1"
+    private let importedRunsKey = "brian.desktop.dream.importedRuns.v1"
+    private var importedRunIDs: [String] = []
+
+    static let nightlyDreamRoutinePrompt = "Nightly dream: review recent conversations, memory, and skills in ~/.brian/agent/skills, distill durable facts into ~/.brian/memory, refine or tidy any skills worth updating, and write a concise morning briefing."
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -79,6 +84,7 @@ final class HomePinboardStore: ObservableObject {
         self.dreamTime = defaults.string(forKey: dreamTimeKey) ?? "2:00 AM"
         self.pins = Self.load([HomePin].self, from: defaults, key: pinsKey) ?? []
         self.dreams = Self.load([DreamEntry].self, from: defaults, key: dreamsKey) ?? []
+        self.importedRunIDs = defaults.stringArray(forKey: importedRunsKey) ?? []
     }
 
     var lastDream: DreamEntry? {
@@ -120,10 +126,10 @@ final class HomePinboardStore: ObservableObject {
         persistPins()
     }
 
-    func recordDream(summary: String, distilledCount: Int = 1) {
+    func recordDream(summary: String, distilledCount: Int = 1, date: Date = Date()) {
         let clean = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let entry = DreamEntry(summary: clean, distilledCount: distilledCount)
+        let entry = DreamEntry(date: date, summary: clean, distilledCount: distilledCount)
         dreams.insert(entry, at: 0)
         if dreams.count > 14 {
             dreams = Array(dreams.prefix(14))
@@ -138,11 +144,43 @@ final class HomePinboardStore: ObservableObject {
                 title: "Dream recap",
                 body: clean,
                 actionPrompt: "Walk me through what you consolidated in your last dream and what I should focus on today.",
-                pinned: true
+                pinned: true,
+                createdAt: date
             ),
             at: 0
         )
         persistPins()
+    }
+
+    @discardableResult
+    func importNightlyDreamRuns(_ runs: [RoutineRunSummary], routines: [RoutineSummary]) -> Int {
+        let dreamRoutineIDs = Set(
+            routines
+                .filter { $0.type == "task" && $0.payload == Self.nightlyDreamRoutinePrompt }
+                .map(\.id)
+        )
+        guard !dreamRoutineIDs.isEmpty else { return 0 }
+        let seen = Set(importedRunIDs)
+        let fresh = runs
+            .filter {
+                dreamRoutineIDs.contains($0.routineId)
+                    && $0.status == "succeeded"
+                    && !$0.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !seen.contains($0.id)
+            }
+            .sorted { $0.finishedAt < $1.finishedAt }
+        guard !fresh.isEmpty else { return 0 }
+        for run in fresh {
+            let timestamp = run.finishedAt > 0 ? run.finishedAt : run.startedAt
+            let date = timestamp > 0 ? Date(timeIntervalSince1970: timestamp / 1000.0) : Date()
+            recordDream(summary: run.output, date: date)
+            importedRunIDs.append(run.id)
+        }
+        if importedRunIDs.count > 50 {
+            importedRunIDs = Array(importedRunIDs.suffix(50))
+        }
+        defaults.set(importedRunIDs, forKey: importedRunsKey)
+        return fresh.count
     }
 
     static func dreamPrompt(activeGoals: [BrianGoal]) -> String {
@@ -150,8 +188,9 @@ final class HomePinboardStore: ObservableObject {
         Run a Dream consolidation pass:
         1. Review our recent conversation and my memory vault (~/.brian/memory).
         2. Distill any new durable facts, preferences, people, or decisions into concise memory notes (avoid duplicates).
-        3. Identify up to 3 high-signal things I should know or act on next.
-        4. Reply with a short, crisp briefing (3–5 bullet points max) I can pin to my Home board.
+        3. Review recently created or used skills in ~/.brian/agent/skills/ — refine any that need clearer steps, merge duplicates, or create a skill for a repeated workflow worth keeping.
+        4. Identify up to 3 high-signal things I should know or act on next.
+        5. Reply with a short, crisp briefing (3–5 bullet points max) I can pin to my Home board.
         """
         let openGoals = activeGoals.filter { !$0.completed }
         if !openGoals.isEmpty {

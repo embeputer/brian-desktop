@@ -9,12 +9,15 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var notes: [MemoryNoteSummary] = []
     @Published private(set) var folders: [MemoryFolder] = []
     @Published private(set) var routines: [RoutineSummary] = []
+    @Published private(set) var routineRuns: [RoutineRunSummary] = []
     @Published private(set) var mcp = McpCatalog(servers: [], errors: [], note: nil)
     @Published private(set) var defaultModel: String?
     @Published private(set) var providers: [ProviderAuth] = []
     @Published private(set) var searchResults: [MemoryNoteSummary] = []
     @Published private(set) var notice = ""
     @Published private(set) var busy = false
+
+    var onCatalogLoaded: ((BrianCatalog) -> Void)?
 
     func reload(executablePath: String, workingDirectory: URL) {
         run(nil, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
@@ -100,9 +103,11 @@ final class AgentWorkbench: ObservableObject {
             notes = catalog.notes
             folders = catalog.folders
             routines = catalog.routines
+            routineRuns = catalog.routineRuns
             mcp = catalog.mcp
             defaultModel = catalog.defaultModel
             providers = catalog.providers
+            onCatalogLoaded?(catalog)
         }
         var lines: [String] = []
         if let commandNotice, !commandNotice.isEmpty {

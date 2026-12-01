@@ -51,6 +51,9 @@ final class DesktopModel: ObservableObject {
             remoteAddress = saved.remoteAddress
             remoteToken = saved.remoteToken
         }
+        workbench.onCatalogLoaded = { [weak self] catalog in
+            self?.home.importNightlyDreamRuns(catalog.routineRuns, routines: catalog.routines)
+        }
     }
 
     var activeProject: BrianProject? {
@@ -392,6 +395,7 @@ final class DesktopModel: ObservableObject {
                 needsConversationalSetup = true
             }
             openRPC(executable: url)
+            workbench.reload(executablePath: url.path, workingDirectory: workingDirectory)
         }
     }
 
@@ -419,7 +423,7 @@ final class DesktopModel: ObservableObject {
     func setNightlyDreamEnabled(_ enabled: Bool) {
         home.nightlyDreamEnabled = enabled
         guard settings?.mode != .remote, !executablePath.isEmpty else { return }
-        let routinePrompt = "Nightly dream: review recent conversations and memory, distill durable facts into ~/.brian/memory, and write a concise morning briefing."
+        let routinePrompt = HomePinboardStore.nightlyDreamRoutinePrompt
         let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
         if enabled {
             guard existing.isEmpty else { return }

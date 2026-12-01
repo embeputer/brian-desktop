@@ -278,6 +278,33 @@ final class FeatureParityTests: XCTestCase {
         XCTAssertEqual(session.snapshot.phase, .idle)
     }
 
+    func testRoutineRunsHistoryJson() throws {
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .routinesHistoryJson(id: nil)),
+            ["routines", "history", "--json"]
+        )
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .routinesHistoryJson(id: "r1")),
+            ["routines", "history", "r1", "--json"]
+        )
+        let runs = try XCTUnwrap(BrianCli.routineRuns(from: """
+        [
+          {
+            "routineId": "r1",
+            "startedAt": 1700000000000,
+            "finishedAt": 1700000005000,
+            "status": "succeeded",
+            "output": "- Distilled 2 facts\\n- Morning briefing ready"
+          }
+        ]
+        """))
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs[0].routineId, "r1")
+        XCTAssertEqual(runs[0].status, "succeeded")
+        XCTAssertEqual(runs[0].output, "- Distilled 2 facts\n- Morning briefing ready")
+        XCTAssertEqual(runs[0].id, "r1-1700000000000")
+    }
+
     private func line(_ json: String) -> Data {
         Data(json.utf8)
     }

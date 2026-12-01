@@ -9,6 +9,7 @@ import SwiftUI
 struct QuickChatView: View {
     @ObservedObject var controller: QuickChatController
     @ObservedObject var model: DesktopModel
+    @ObservedObject private var blobStore = BrianBlobStore.shared
     @FocusState private var focused: Bool
 
     private var isRemote: Bool { model.settings?.mode == .remote }
@@ -113,7 +114,7 @@ struct QuickChatView: View {
                 size: 20,
                 state: controller.voice.isListening ? .listening : (isStreaming ? .thinking : .idle)
             )
-            Text("Brian")
+            Text(blobStore.displayName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(BrianTheme.ink)
             if !shortModelLabel.isEmpty {
@@ -316,7 +317,7 @@ struct QuickChatView: View {
 
     private var composer: some View {
         HStack(spacing: 10) {
-            TextField("Ask Brian anything…", text: $controller.draft)
+            TextField("Ask \(blobStore.displayName) anything…", text: $controller.draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14.5))
                 .foregroundStyle(BrianTheme.ink)

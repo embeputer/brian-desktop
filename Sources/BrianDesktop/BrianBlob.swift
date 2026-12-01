@@ -86,6 +86,7 @@ final class BrianBlobStore: ObservableObject {
 
     private let shapeKey = "brian.desktop.blob.shape.v1"
     private let colorKey = "brian.desktop.blob.color.v1"
+    private let nameKey = "brian.desktop.agent.name.v1"
     private let defaults: UserDefaults
 
     @Published var shape: BrianBlobShape {
@@ -94,6 +95,15 @@ final class BrianBlobStore: ObservableObject {
 
     @Published var color: BrianBlobColor {
         didSet { defaults.set(color.rawValue, forKey: colorKey) }
+    }
+
+    @Published var name: String {
+        didSet { defaults.set(name, forKey: nameKey) }
+    }
+
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Brian" : trimmed
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -108,6 +118,7 @@ final class BrianBlobStore: ObservableObject {
         } else {
             color = .ink
         }
+        name = defaults.string(forKey: nameKey) ?? "Brian"
     }
 
     func randomize() {
@@ -315,7 +326,7 @@ struct BrianBlobPickerView: View {
             HStack(spacing: 12) {
                 BrianBlobView(shape: store.shape, color: store.color, size: 46, state: .idle, animated: true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Brian's look")
+                    Text("\(store.displayName)'s look")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BrianTheme.ink)
                     Text("\(store.shape.rawValue) · \(store.color.rawValue)")
@@ -326,6 +337,13 @@ struct BrianBlobPickerView: View {
                 BrianSecondaryButton(title: "Shuffle") {
                     store.randomize()
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "Brian", text: $store.name)
             }
 
             VStack(alignment: .leading, spacing: 6) {
