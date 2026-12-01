@@ -402,22 +402,6 @@ struct RpcReducer {
         for raw in rawMessages {
             guard let object = JSONLookup.object(raw) else { continue }
             let role = JSONLookup.string(object["role"])
-            if role == "assistant", let blocks = JSONLookup.array(object["content"]) {
-                for block in blocks {
-                    guard let blockObj = JSONLookup.object(block),
-                          JSONLookup.string(blockObj["type"]) == "toolCall",
-                          JSONLookup.string(blockObj["name"]) == "subagent",
-                          let callID = JSONLookup.string(blockObj["id"]),
-                          !callID.isEmpty
-                    else { continue }
-                    let args = JSONLookup.object(blockObj["arguments"]) ?? [:]
-                    let initialRun = makeInitialSubBrianRun(id: callID, args: args)
-                    upsertSubBrianRun(initialRun)
-                    snapshot.messages.append(
-                        ChatMessage(role: .status, text: subBrianRunLabel(initialRun), subBrianRunID: callID)
-                    )
-                }
-            }
             if role == "toolResult", JSONLookup.string(object["toolName"]) == "subagent" {
                 let callID = JSONLookup.string(object["toolCallId"]) ?? UUID().uuidString
                 let isError = JSONLookup.bool(object["isError"]) == true
@@ -434,6 +418,22 @@ struct RpcReducer {
             }
             if let message = chatMessage(from: object) {
                 snapshot.messages.append(message)
+            }
+            if role == "assistant", let blocks = JSONLookup.array(object["content"]) {
+                for block in blocks {
+                    guard let blockObj = JSONLookup.object(block),
+                          JSONLookup.string(blockObj["type"]) == "toolCall",
+                          JSONLookup.string(blockObj["name"]) == "subagent",
+                          let callID = JSONLookup.string(blockObj["id"]),
+                          !callID.isEmpty
+                    else { continue }
+                    let args = JSONLookup.object(blockObj["arguments"]) ?? [:]
+                    let initialRun = makeInitialSubBrianRun(id: callID, args: args)
+                    upsertSubBrianRun(initialRun)
+                    snapshot.messages.append(
+                        ChatMessage(role: .status, text: subBrianRunLabel(initialRun), subBrianRunID: callID)
+                    )
+                }
             }
         }
         finalizeRunningSubBrians(failed: true)
