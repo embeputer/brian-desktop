@@ -106,7 +106,7 @@ enum NewSpiritFont {
                 return .custom(name, size: size)
             }
         }
-        return .custom("New Spirit", size: size)
+        return .custom("AvenirNext-Medium", size: size)
     }
 
     private static func bundledFontURLs() -> [URL] {

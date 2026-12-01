@@ -152,7 +152,7 @@ struct ContentView: View {
     // MARK: - Floating Navigation Pill
 
     private var floatingNavPill: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             navPillBlobButton
             NavPillIconButton(
                 icon: .memory,
@@ -188,11 +188,11 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(BrianTheme.elevated, in: Capsule())
+        .padding(.horizontal, 6)
+        .frame(height: 44)
+        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            Capsule()
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(BrianTheme.border, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
@@ -205,8 +205,8 @@ struct ContentView: View {
             model.selectHome()
             composerFocused = true
         } label: {
-            BrianMark(size: 19, state: brianBlobState)
-                .frame(width: 34, height: 34)
+            BrianMark(size: 18, state: brianBlobState)
+                .frame(width: 32, height: 32)
                 .background(
                     homeActive ? BrianTheme.accent.opacity(0.14) : Color.clear,
                     in: Circle()
@@ -368,7 +368,7 @@ struct ContentView: View {
                     BrianIcon(kind: .folder, size: 13, strokeWidth: 1.65)
                         .foregroundStyle(BrianTheme.secondaryInk)
                     Text(project.name)
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(BrianFont.ui(13, weight: .medium))
                         .foregroundStyle(BrianTheme.ink)
                         .lineLimit(1)
                 }
@@ -396,10 +396,10 @@ struct ContentView: View {
                 BrianBlobPickerView()
             }
         }
-        .padding(.leading, 78)
+        .padding(.leading, 20)
         .padding(.trailing, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Connection Popover
@@ -497,15 +497,7 @@ struct ContentView: View {
                         }
                     }
                     slashPopover
-                    HStack(alignment: .bottom, spacing: 10) {
-                        floatingNavPill
-                            .padding(.bottom, 22)
-                        VStack(spacing: 8) {
-                            composerCard(placeholder: "How can I help you today?")
-                            composerFooterRow
-                        }
-                        .frame(maxWidth: 620)
-                    }
+                    composerDock(placeholder: "How can I help you today?")
                     if let hint = emptyStatusHint {
                         HStack(spacing: 8) {
                             Text(hint)
@@ -526,7 +518,7 @@ struct ContentView: View {
                         .padding(.top, 2)
                     }
                 }
-                .frame(maxWidth: 640)
+                .frame(maxWidth: 700)
             }
             .padding(.horizontal, 36)
 
@@ -576,21 +568,23 @@ struct ContentView: View {
                 }
             }
             slashPopover
-            HStack(alignment: .bottom, spacing: 10) {
-                floatingNavPill
-                    .padding(.bottom, 22)
-                VStack(spacing: 8) {
-                    composerCard(placeholder: "Reply to Brian…")
-                    composerFooterRow
-                }
-                .frame(maxWidth: 620)
-            }
+            composerDock(placeholder: "Reply to Brian…")
         }
-        .frame(maxWidth: 920)
+        .frame(maxWidth: 700)
         .padding(.horizontal, 24)
         .padding(.top, 6)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
+    }
+
+    private func composerDock(placeholder: String) -> some View {
+        VStack(spacing: 7) {
+            HStack(alignment: .bottom, spacing: 8) {
+                floatingNavPill
+                composerCard(placeholder: placeholder)
+            }
+            composerFooterRow
+        }
     }
 
     // MARK: - Slash Suggestions
@@ -622,7 +616,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Elevated Rounded Composer
+    // MARK: - Pill Composer (Matches Floating Nav Pill)
 
     private func composerCard(placeholder: String) -> some View {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -630,7 +624,7 @@ struct ContentView: View {
         let canSteer = isStreaming && model.supportsStreamingSteer
         let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || canSteer)
         let activePlaceholder = canSteer ? "Send a follow-up while \(blobStore.displayName) works…" : placeholder
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 6) {
             if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
                 HStack(spacing: 6) {
                     BrianIcon(kind: .pin, size: 11, strokeWidth: 1.6)
@@ -649,32 +643,14 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                     .help("Clear reply context")
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(BrianTheme.surface, in: Capsule())
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
             }
 
-            TextField(
-                selectedPin != nil && destination == .chat && model.activeProjectID == nil
-                    ? "Reply to \(selectedPin!.title)…"
-                    : activePlaceholder,
-                text: $model.prompt,
-                axis: .vertical
-            )
-                .textFieldStyle(.plain)
-                .font(.system(size: 14.5))
-                .foregroundStyle(BrianTheme.ink)
-                .lineLimit(1...8)
-                .focused($composerFocused)
-                .disabled(model.snapshot.phase != .ready && !isStreaming)
-                .onSubmit {
-                    if canSend {
-                        submitComposer()
-                    }
-                }
-                .padding(.top, 2)
-
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
                 if model.hasRpc {
                     SubtleIconButton(icon: .plus, label: "Slash commands") {
                         if !model.prompt.hasPrefix("/") {
@@ -711,7 +687,26 @@ struct ContentView: View {
                     }
                 }
 
-                Spacer()
+                TextField(
+                    selectedPin != nil && destination == .chat && model.activeProjectID == nil
+                        ? "Reply to \(selectedPin!.title)…"
+                        : activePlaceholder,
+                    text: $model.prompt,
+                    axis: .vertical
+                )
+                    .textFieldStyle(.plain)
+                    .font(BrianFont.ui(14))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineLimit(1...6)
+                    .focused($composerFocused)
+                    .disabled(model.snapshot.phase != .ready && !isStreaming)
+                    .onSubmit {
+                        if canSend {
+                            submitComposer()
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.leading, model.hasRpc ? 2 : 8)
 
                 if quickChat.isEnabled && quickChat.voiceEnabled {
                     SubtleIconButton(icon: .mic, label: "Voice input (Quick chat)") {
@@ -724,12 +719,12 @@ struct ContentView: View {
                     Button {
                         model.abort()
                     } label: {
-                        BrianIcon(kind: .stop, size: 12.5, strokeWidth: 1.7)
+                        BrianIcon(kind: .stop, size: 12, strokeWidth: 1.7)
                             .foregroundStyle(BrianTheme.ink)
                             .frame(width: 30, height: 30)
-                            .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .background(BrianTheme.surface, in: Circle())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                Circle()
                                     .strokeBorder(BrianTheme.border, lineWidth: 1)
                             )
                     }
@@ -741,12 +736,12 @@ struct ContentView: View {
                 Button {
                     submitComposer()
                 } label: {
-                    BrianIcon(kind: .arrowUp, size: 14.5, strokeWidth: 2.0)
+                    BrianIcon(kind: .arrowUp, size: 14, strokeWidth: 2.0)
                         .foregroundStyle(BrianTheme.onAccent)
                         .frame(width: 30, height: 30)
                         .background(
-                            canSend ? BrianTheme.accent : BrianTheme.accent.opacity(0.26),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            canSend ? BrianTheme.accent : BrianTheme.accent.opacity(0.24),
+                            in: Circle()
                         )
                 }
                 .buttonStyle(.plain)
@@ -756,15 +751,15 @@ struct ContentView: View {
                 .accessibilityLabel(isStreaming ? "Send while working" : "Send")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 7)
+        .frame(minHeight: 44)
+        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(composerFocused ? BrianTheme.borderStrong : BrianTheme.border, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.05), radius: 14, y: 4)
+        .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
     }
 
     private func submitComposer() {
@@ -808,7 +803,7 @@ struct ContentView: View {
                     BrianIcon(kind: .folder, size: 12.5, strokeWidth: 1.65)
                         .foregroundStyle(model.sharedLocalFolder != nil && model.settings?.mode == .remote ? BrianTheme.accent : BrianTheme.secondaryInk)
                     Text(folderDisplayName)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(BrianFont.ui(12, weight: .medium))
                         .foregroundStyle(BrianTheme.ink.opacity(0.85))
                         .lineLimit(1)
                     BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
@@ -829,7 +824,7 @@ struct ContentView: View {
                 showsConnectionPopover = true
             } label: {
                 Text(model.settings?.mode == .remote ? "Remote" : "Local")
-                    .font(.system(size: 12.5))
+                    .font(BrianFont.ui(12))
                     .foregroundStyle(BrianTheme.secondaryInk)
             }
             .buttonStyle(.plain)
@@ -852,7 +847,7 @@ struct ContentView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(label)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(BrianFont.ui(12, weight: .medium))
                         .foregroundStyle(BrianTheme.ink.opacity(0.85))
                         .lineLimit(1)
                     BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
@@ -1513,9 +1508,9 @@ private struct NavPillIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            BrianIcon(kind: icon, size: 15.5, strokeWidth: selected ? 1.9 : 1.6)
+            BrianIcon(kind: icon, size: 15, strokeWidth: selected ? 1.9 : 1.6)
                 .foregroundStyle(selected ? BrianTheme.accent : (hovering ? BrianTheme.ink : BrianTheme.secondaryInk))
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
                 .background(
                     selected
                         ? BrianTheme.accent.opacity(0.14)

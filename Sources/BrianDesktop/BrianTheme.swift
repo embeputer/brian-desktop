@@ -480,6 +480,24 @@ struct BrianSecondaryButton: View {
     }
 }
 
+/// Brian's UI typography (Avenir Next — clean geometric sans instead of default Apple SF).
+enum BrianFont {
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .bold, .heavy, .black:
+            name = "AvenirNext-Bold"
+        case .semibold:
+            name = "AvenirNext-DemiBold"
+        case .medium:
+            name = "AvenirNext-Medium"
+        default:
+            name = "AvenirNext-Regular"
+        }
+        return .custom(name, size: size)
+    }
+}
+
 /// Custom monochrome pill segmented switcher (replaces default blue macOS Picker).
 struct BrianSegmentedControl<Option: Identifiable & Hashable>: View {
     let options: [Option]
@@ -496,30 +514,30 @@ struct BrianSegmentedControl<Option: Identifiable & Hashable>: View {
                     }
                 } label: {
                     Text(label(option))
-                        .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                        .font(BrianFont.ui(12, weight: active ? .semibold : .medium))
                         .foregroundStyle(active ? BrianTheme.ink : BrianTheme.secondaryInk)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
                         .background {
                             if active {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                Capsule()
                                     .fill(BrianTheme.elevated)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        Capsule()
                                             .strokeBorder(BrianTheme.border, lineWidth: 0.75)
                                     )
                                     .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(2)
+        .background(BrianTheme.surface, in: Capsule())
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            Capsule()
                 .strokeBorder(BrianTheme.border, lineWidth: 0.75)
         )
     }
