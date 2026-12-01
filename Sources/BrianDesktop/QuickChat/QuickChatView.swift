@@ -3,25 +3,24 @@ import AppKit
 import BrianClient
 import SwiftUI
 
-/// The quick chat card: a compact transcript of the latest exchange, Brian's
-/// permission prompts, a working card while a reply runs, attachment chips,
-/// and a one-line composer with slash-command suggestions and a mic button.
+/// Brian Desktop's floating Quick Chat panel: compact neutral frosted card
+/// with Brian's own mark, synced transcript, permission prompts, animated
+/// Working card, screenshot chip, slash suggestions, and voice input.
 struct QuickChatView: View {
     @ObservedObject var controller: QuickChatController
     @ObservedObject var model: DesktopModel
     @FocusState private var focused: Bool
 
-    private let accent = Color(red: 0.77, green: 0.33, blue: 0.16)
-
     private var isRemote: Bool { model.settings?.mode == .remote }
     private var isStreaming: Bool { model.snapshot.phase == .streaming }
+    private var isWorking: Bool { isStreaming || controller.voice.isListening }
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             card
         }
-        .frame(width: 620, height: 460, alignment: .bottom)
+        .frame(width: 620, height: 480, alignment: .bottom)
         .onAppear { focused = true }
     }
 
@@ -35,24 +34,37 @@ struct QuickChatView: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.regularMaterial)
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.regularMaterial)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(BrianTheme.quickChatTint)
+            }
         }
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.3), radius: 22, y: 8)
+        .shadow(color: .black.opacity(0.22), radius: 26, y: 10)
         .padding(24)
     }
 
     @ViewBuilder
     private var readyContent: some View {
-        if !latestExchange.isEmpty { transcript }
+        if !latestExchange.isEmpty {
+            transcript
+        }
         dialogs
-        working
         chips
         slashList
-        composer
+        bottomDock
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+            .animation(.easeInOut(duration: 0.18), value: isWorking)
+            .onChange(of: isWorking) { _, working in
+                if !working { focused = true }
+            }
     }
 
     @ViewBuilder
@@ -61,42 +73,56 @@ struct QuickChatView: View {
             DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
                 controller.answer(dialog, confirmed: confirmed, value: value)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
         }
     }
 
-    @ViewBuilder
-    private var working: some View {
-        if isStreaming || controller.voice.isListening {
-            let listening = controller.voice.isListening
-            WorkingCard(
-                accent: accent,
-                label: listening ? "Listening" : "Working",
-                detail: listening ? controller.voice.transcript : model.snapshot.statusLine,
-                listeningLevel: listening ? Double(controller.voice.level) : nil,
-                startedAt: controller.workStartedAt,
-                onStop: listening ? nil : { controller.stopWork() }
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+    private var bottomDock: some View {
+        Group {
+            if isWorking {
+                let listening = controller.voice.isListening
+                WorkingDockContent(
+                    accent: BrianTheme.accent,
+                    label: listening ? "Listening" : "Working",
+                    detail: listening ? controller.voice.transcript : model.snapshot.statusLine,
+                    listeningLevel: listening ? Double(controller.voice.level) : nil,
+                    startedAt: controller.workStartedAt,
+                    onStop: listening ? nil : { controller.stopWork() }
+                )
+                .transition(.opacity)
+            } else {
+                composer
+                    .transition(.opacity)
+            }
         }
+        .frame(minHeight: 50)
+        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(BrianTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
     }
 
-    // MARK: header
+    // MARK: - Header
 
     private var header: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-                .accessibilityLabel(model.snapshot.statusLine)
+            BrianMark(
+                size: 20,
+                state: controller.voice.isListening ? .listening : (isStreaming ? .thinking : .idle)
+            )
             Text("Brian")
                 .font(.system(size: 13, weight: .semibold))
-            if let label = model.snapshot.modelLabel {
-                Text(label)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                .foregroundStyle(BrianTheme.ink)
+            if !shortModelLabel.isEmpty {
+                Text(shortModelLabel)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(BrianTheme.hoverFill, in: Capsule())
                     .lineLimit(1)
             }
             Spacer()
@@ -104,45 +130,48 @@ struct QuickChatView: View {
                 Button {
                     QuickChatHotkeys.requestAccessibility()
                 } label: {
-                    Label("Enable shortcuts", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                    HStack(spacing: 4) {
+                        BrianIcon(kind: .info, size: 11.5, strokeWidth: 1.7)
+                        Text("Enable shortcuts")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.orange)
+                .foregroundStyle(BrianTheme.secondaryInk)
                 .help("Double-tap ⌘ and hold Fn need Accessibility access.")
             }
-            Button {
+            SubtleIconButton(icon: .expand, label: "Open Brian") {
                 controller.hidePanel()
                 controller.openMainWindow()
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Open the full Brian window")
-            .accessibilityLabel("Open Brian")
+            SubtleIconButton(icon: .close, label: "Close Quick chat") {
+                controller.hidePanel()
+            }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 8)
     }
 
     private var setupNotice: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Finish setting up Brian in the main window first.")
-                .font(.callout)
+                .font(.system(size: 13.5))
+                .foregroundStyle(BrianTheme.secondaryInk)
             Button("Open Brian") {
                 controller.hidePanel()
                 controller.openMainWindow()
             }
+            .buttonStyle(.borderedProminent)
+            .tint(BrianTheme.accent)
+            .controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(16)
     }
 
-    // MARK: transcript
+    // MARK: - Transcript
 
-    /// The most recent user message and everything after it.
     private var latestExchange: [ChatMessage] {
         let all = model.snapshot.messages
         guard let start = all.lastIndex(where: { $0.role == .user }) else { return Array(all.suffix(2)) }
@@ -152,15 +181,16 @@ struct QuickChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(latestExchange) { message in
                         row(message).id(message.id)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
             }
-            .frame(maxHeight: 250)
+            .frame(maxHeight: 260)
             .onChange(of: scrollToken) { _, _ in
                 guard let id = latestExchange.last?.id else { return }
                 proxy.scrollTo(id, anchor: .bottom)
@@ -172,20 +202,27 @@ struct QuickChatView: View {
     private func row(_ message: ChatMessage) -> some View {
         switch message.role {
         case .user:
-            Text(message.text)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Spacer(minLength: 48)
+                Text(message.text)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineLimit(4)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(BrianTheme.userBubble, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
         case .assistant:
-            Text(message.isComplete || message.text.isEmpty ? message.text : message.text + "▍")
-                .font(.system(size: 14))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if !message.text.isEmpty {
+                MarkdownText(
+                    text: message.isComplete ? message.text : message.text + "▍",
+                    fontSize: 14
+                )
+            }
         case .status:
             Text(message.text)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(BrianTheme.secondaryInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -194,7 +231,7 @@ struct QuickChatView: View {
         latestExchange.map { "\($0.id.uuidString):\($0.text.count)" }.joined(separator: "|")
     }
 
-    // MARK: chips
+    // MARK: - Chips & Notice
 
     @ViewBuilder
     private var chips: some View {
@@ -205,15 +242,21 @@ struct QuickChatView: View {
                     screenshotChip
                 }
                 if let notice = controller.notice {
-                    Text(notice)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
-                        .lineLimit(2)
+                    HStack(spacing: 5) {
+                        BrianIcon(kind: .info, size: 12, strokeWidth: 1.65)
+                        Text(notice)
+                            .font(.system(size: 11.5))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(BrianTheme.hoverFill, in: Capsule())
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
     }
 
@@ -223,31 +266,32 @@ struct QuickChatView: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 40, height: 26)
+                    .frame(width: 38, height: 24)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                 Text("Screenshot")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.ink)
                 Button {
                     controller.removeScreenshot()
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    BrianIcon(kind: .close, size: 11, strokeWidth: 1.9)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(BrianTheme.secondaryInk)
                 .accessibilityLabel("Remove screenshot")
             } else {
                 ProgressView().controlSize(.mini)
                 Text("Capturing screen…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(BrianTheme.secondaryInk)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.07), in: Capsule())
+        .background(BrianTheme.userBubble, in: Capsule())
     }
 
-    // MARK: composer
+    // MARK: - Slash Suggestions & Composer
 
     private var slashMatches: [SlashCommand] {
         guard !isRemote else { return [] }
@@ -258,80 +302,105 @@ struct QuickChatView: View {
     private var slashList: some View {
         let matches = slashMatches
         if !matches.isEmpty {
-            VStack(spacing: 0) {
+            VStack(spacing: 2) {
                 ForEach(matches) { command in
-                    Button {
+                    QuickSlashRow(command: command) {
                         controller.draft = "/\(command.name) "
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("/\(command.name)")
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            if !command.detail.isEmpty {
-                                Text(command.detail)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.bottom, 6)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
         }
     }
 
     private var composer: some View {
-        HStack(spacing: 8) {
-            TextField("Ask Brian", text: $controller.draft)
+        HStack(spacing: 10) {
+            TextField("Ask Brian anything…", text: $controller.draft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.system(size: 14.5))
+                .foregroundStyle(BrianTheme.ink)
                 .focused($focused)
                 .onSubmit { controller.submit() }
+
             if controller.voiceEnabled {
                 Button {
                     controller.toggleMic()
                 } label: {
-                    Image(systemName: controller.voice.isListening ? "mic.fill" : "mic")
-                        .font(.system(size: 15))
-                        .foregroundStyle(controller.voice.isListening ? accent : .secondary)
+                    BrianIcon(kind: .mic, size: 14.5, strokeWidth: 1.7)
+                        .foregroundStyle(controller.voice.isListening ? BrianTheme.ink : BrianTheme.secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            controller.voice.isListening ? BrianTheme.selectedFill : .clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
                 .help("Talk to Brian (or hold Fn)")
                 .accessibilityLabel("Voice input")
             }
+
             Button {
                 controller.submit()
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 22))
+                BrianIcon(kind: .arrowUp, size: 14, strokeWidth: 2.0)
+                    .foregroundStyle(BrianTheme.onAccent)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        controller.canSubmit ? BrianTheme.accent : BrianTheme.accent.opacity(0.26),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
-            .foregroundStyle(controller.canSubmit ? Color.accentColor : Color.secondary.opacity(0.4))
             .disabled(!controller.canSubmit)
             .accessibilityLabel("Send")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
-    private var statusColor: Color {
-        switch model.snapshot.phase {
-        case .ready: return .green
-        case .launching, .streaming: return .orange
-        case .failed, .exited: return .red
-        case .idle: return .secondary
+    private var shortModelLabel: String {
+        guard let raw = model.snapshot.modelLabel, !raw.isEmpty else { return "" }
+        if let slash = raw.lastIndex(of: "/") {
+            return String(raw[raw.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
         }
+        return raw
     }
 }
 
-/// The working card from function: an accent label, a breathing dot grid,
-/// elapsed time and a stop button; while listening the grid follows the mic.
-private struct WorkingCard: View {
+private struct QuickSlashRow: View {
+    let command: SlashCommand
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text("/\(command.name)")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(BrianTheme.ink)
+                if !command.detail.isEmpty {
+                    Text(command.detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(hovering ? BrianTheme.hoverFill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The working state inside the floating dock pill: monochrome label,
+/// breathing dot grid, elapsed time, and stop button; while listening the grid
+/// follows the mic level.
+private struct WorkingDockContent: View {
     let accent: Color
     let label: String
     let detail: String
@@ -347,12 +416,12 @@ private struct WorkingCard: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(accent)
                     if !detail.isEmpty {
                         Text(detail)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(BrianTheme.secondaryInk)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -361,17 +430,16 @@ private struct WorkingCard: View {
                 DotGrid(color: accent, t: t, level: listeningLevel)
                 if let startedAt, listeningLevel == nil {
                     Text(elapsed(context.date.timeIntervalSince(startedAt)))
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(BrianTheme.secondaryInk)
                 }
                 if let onStop {
                     Button(action: onStop) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        BrianIcon(kind: .stop, size: 13, strokeWidth: 1.7)
+                            .foregroundStyle(BrianTheme.onAccent)
+                            .frame(width: 28, height: 28)
+                            .background(accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop")
@@ -379,7 +447,6 @@ private struct WorkingCard: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
@@ -404,7 +471,7 @@ private struct DotGrid: View {
                     ForEach(0..<rows, id: \.self) { row in
                         Circle()
                             .fill(color.opacity(opacity(column: column, row: row)))
-                            .frame(width: 4.5, height: 4.5)
+                            .frame(width: 4, height: 4)
                     }
                 }
             }

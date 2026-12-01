@@ -14,21 +14,24 @@ struct DialogBar: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "hand.raised.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(BrianTheme.accent)
                         Text(dialog.title)
                             .font(.callout.weight(.semibold))
+                            .foregroundStyle(BrianTheme.ink)
                             .lineLimit(2)
                     }
                     if !dialog.message.isEmpty {
                         Text(dialog.message)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(BrianTheme.secondaryInk)
                             .lineLimit(4)
                     }
                     HStack(spacing: 8) {
                         switch dialog.kind {
                         case .confirm:
                             Button("Allow") { answer(dialog, true, nil) }
+                                .buttonStyle(.borderedProminent)
+                                .tint(BrianTheme.accent)
                                 .keyboardShortcut(.defaultAction)
                             Button("Reject") { answer(dialog, false, nil) }
                         case .select(let options):
@@ -41,9 +44,13 @@ struct DialogBar: View {
                     }
                     .controlSize(.small)
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
+                )
             }
         }
     }

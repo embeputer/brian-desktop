@@ -69,6 +69,13 @@ struct RpcReducer {
         awaitingSettle = true
     }
 
+    mutating func noteQueuedPrompt(_ text: String) {
+        snapshot.messages.append(ChatMessage(role: .user, text: text))
+        snapshot.phase = .streaming
+        snapshot.statusLine = "Steering…"
+        awaitingSettle = true
+    }
+
     mutating func noteSendFailure(_ message: String) {
         appendStatus(message)
         awaitingSettle = false

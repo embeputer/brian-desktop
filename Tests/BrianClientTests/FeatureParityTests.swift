@@ -46,6 +46,51 @@ final class FeatureParityTests: XCTestCase {
         XCTAssertThrowsError(try BrianCli.arguments(for: .memoryAdd(target: "just-a-name", content: "x")))
     }
 
+    func testSetupArgumentsAndDetection() throws {
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .setup(
+                name: "Alex Rivera",
+                nickname: "Alex",
+                email: "alex@example.com",
+                occupation: "Engineer",
+                about: "Builds macOS apps",
+                voice: "Concise and direct",
+                wake: true
+            )),
+            [
+                "setup", "--yes",
+                "--name", "Alex Rivera",
+                "--nickname", "Alex",
+                "--email", "alex@example.com",
+                "--occupation", "Engineer",
+                "--about", "Builds macOS apps",
+                "--voice", "Concise and direct",
+                "--wake",
+            ]
+        )
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .setup(
+                name: "Alex",
+                nickname: nil,
+                email: "",
+                occupation: nil,
+                about: nil,
+                voice: nil,
+                wake: false
+            )),
+            ["setup", "--yes", "--name", "Alex", "--no-wake"]
+        )
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("brian-setup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        XCTAssertFalse(BrianCli.isSetUp(environment: [:], homeDirectory: tmp))
+
+        let agentDir = tmp.appendingPathComponent(".brian/memory/Agent", isDirectory: true)
+        try FileManager.default.createDirectory(at: agentDir, withIntermediateDirectories: true)
+        try Data("My user is [[Alex]].\n".utf8).write(to: agentDir.appendingPathComponent("User.md"))
+        XCTAssertTrue(BrianCli.isSetUp(environment: [:], homeDirectory: tmp))
+    }
+
     func testParsersReadDocumentedJson() {
         let status = BrianCli.status(from: """
         {"version":"1.2.3","memoryNotes":4,"sessions":2,"skills":3,"defaultProvider":null,"defaultModel":"grok","background":"stopped"}

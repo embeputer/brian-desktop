@@ -23,7 +23,8 @@ struct BrianDesktopApp: App {
                 .environmentObject(updates)
                 .environmentObject(quickChat)
         }
-        .defaultSize(width: 860, height: 640)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1080, height: 720)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button(UpdatePromptCopy.checkForUpdatesMenu) {
@@ -33,7 +34,7 @@ struct BrianDesktopApp: App {
             }
         }
 
-        MenuBarExtra("Brian", systemImage: "bubble.left.fill", isInserted: $quickChatEnabled) {
+        MenuBarExtra("Brian", systemImage: "bubble.left.fill") {
             QuickChatMenu(controller: quickChat)
         }
 

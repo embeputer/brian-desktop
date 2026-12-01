@@ -3,11 +3,31 @@ import AppKit
 import BrianClient
 import SwiftUI
 
+private enum WorkspaceDestination: Equatable {
+    case chat
+    case goals
+    case integrations
+    case section(AgentSection)
+}
+
+private enum BrianTabMode: String, CaseIterable, Identifiable {
+    case board = "Board"
+    case chat = "Chat"
+    var id: String { rawValue }
+}
+
 struct ContentView: View {
     @ObservedObject var model: DesktopModel
     @EnvironmentObject private var quickChat: QuickChatController
     @Environment(\.openWindow) private var openWindow
-    @State private var showsTools = false
+    @State private var showsSidebar = true
+    @State private var destination: WorkspaceDestination = .chat
+    @State private var brianTabMode: BrianTabMode = .board
+    @State private var selectedPin: HomePin?
+    @State private var showsConnectionPopover = false
+    @State private var showsBlobPicker = false
+    @State private var showsStderrPopover = false
+    @State private var showsNewProjectSheet = false
     @EnvironmentObject private var updates: UpdateController
     @FocusState private var composerFocused: Bool
     @AppStorage(AppearancePreference.solidKey) private var solidWindow = false
@@ -15,27 +35,26 @@ struct ContentView: View {
     @AppStorage(AppearancePreference.blurKey) private var blur = AppearancePreference.defaultBlur
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch model.launchStep {
-                case .welcome:
-                    WelcomeView(onContinue: model.continueFromWelcome)
-                case .setup:
-                    SetupView(model: model)
-                case .ready:
-                    chat
+        Group {
+            switch model.launchStep {
+            case .welcome:
+                WelcomeView(onContinue: model.continueFromWelcome)
+            case .setup:
+                SetupView(model: model)
+            case .ready:
+                if model.needsConversationalSetup {
+                    ConversationalSetupView(model: model)
+                } else {
+                    workspace
                 }
             }
-            .navigationTitle(model.launchStep == .ready ? "Brian" : "")
-            .toolbar(model.launchStep == .ready ? .automatic : .hidden, for: .windowToolbar)
         }
-        .frame(minWidth: 760, minHeight: 520)
-        .background {
-            WindowVeil(fill: windowFill, opacity: veil)
-        }
+        .frame(minWidth: 820, minHeight: 560)
+        .tint(BrianTheme.accent)
         .background(WindowTransparency(solid: solidWindow, blur: appliedBlur))
         .clearWindowContainer()
         .onAppear {
+            NewSpiritFont.registerBundledFonts()
             model.connectIfNeeded()
             quickChat.openMainWindow = {
                 openWindow(id: "main")
@@ -50,6 +69,13 @@ struct ContentView: View {
         .sheet(isPresented: showsUpdatePrompt) {
             UpdatePromptView(controller: updates)
         }
+        .sheet(isPresented: $showsNewProjectSheet) {
+            NewProjectSheet { name, folderURL in
+                model.createProject(name: name, directoryURL: folderURL)
+                destination = .chat
+                composerFocused = true
+            }
+        }
         .alert(UpdatePromptCopy.upToDateTitle, isPresented: showsUpToDate) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -58,13 +84,11 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             model.stop()
         }
-    }
-
-    private var showsUpdatePrompt: Binding<Bool> {
-        Binding(
-            get: { updates.showsPrompt },
-            set: { updates.showsPrompt = $0 }
-        )
+        .onChange(of: model.snapshot.phase) { oldPhase, newPhase in
+            if oldPhase == .streaming && newPhase == .ready && model.settings?.mode != .remote {
+                model.refreshSurface()
+            }
+        }
     }
 
     private var showsUpToDate: Binding<Bool> {
@@ -74,256 +98,1431 @@ struct ContentView: View {
         )
     }
 
-    private var veil: Double {
-        AppearancePreference.opacity(solid: solidWindow, transparency: transparency)
+    private var showsUpdatePrompt: Binding<Bool> {
+        Binding(
+            get: { updates.showsPrompt },
+            set: { updates.showsPrompt = $0 }
+        )
+    }
+
+    private var brianBlobState: BrianBlobState {
+        if model.home.isDreaming { return .dreaming }
+        if model.snapshot.phase == .streaming { return .thinking }
+        if quickChat.voice.isListening { return .listening }
+        return .idle
     }
 
     private var appliedBlur: CGFloat {
         CGFloat(AppearancePreference.appliedBlur(solid: solidWindow, blur: blur))
     }
 
-    private var windowFill: Color {
-        model.launchStep == .ready ? Color(nsColor: .textBackgroundColor) : Color.white
+    // MARK: - Split Workspace (Frosted Sidebar + Crisp White Canvas)
+
+    private var workspace: some View {
+        HStack(spacing: 0) {
+            if showsSidebar {
+                sidebar
+                    .frame(width: 228)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+
+                Rectangle()
+                    .fill(BrianTheme.border)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+            }
+
+            mainCanvas
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(BrianTheme.canvas.ignoresSafeArea())
+        }
     }
 
-    private var chat: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                connectionBar
-                Divider()
-                transcript
-                if !model.snapshot.stderr.isEmpty {
-                    Divider()
-                    stderrDisclosure
-                }
-                if !model.snapshot.pendingDialogs.isEmpty {
-                    Divider()
-                    DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
-                        model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+    // MARK: - Left Frosted Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Top bar aligned with macOS traffic lights
+            HStack(spacing: 6) {
+                SubtleIconButton(icon: .sidebar, label: "Hide sidebar") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showsSidebar = false
                     }
-                    .padding(12)
                 }
-                Divider()
-                composer
+                Spacer()
+                if quickChat.isEnabled {
+                    SubtleIconButton(icon: .quickChat, label: "Quick chat") {
+                        quickChat.show()
+                    }
+                }
             }
-            if showsTools {
-                Divider()
-                if model.settings?.mode == .remote {
-                    RemoteTools(model: model)
-                } else {
-                    AgentPanel(model: model, workbench: model.workbench)
+            .frame(height: 28)
+            .padding(.leading, 76)
+            .padding(.trailing, 10)
+            .padding(.top, 2)
+            .padding(.bottom, 10)
+
+            // Primary continuous "Brian" personal stream
+            Button {
+                destination = .chat
+                model.selectHome()
+                composerFocused = true
+            } label: {
+                let homeActive = destination == .chat && model.activeProjectID == nil
+                HStack(spacing: 9) {
+                    BrianMark(size: 20, state: brianBlobState)
+                    Text("Brian")
+                        .font(.system(size: 13.5, weight: homeActive ? .semibold : .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                    Spacer()
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background {
+                    if homeActive {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(BrianTheme.elevated)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                            )
+                            .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+                    } else {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(BrianTheme.hoverFill.opacity(0.6))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+
+            // Navigation items mapped to Brian's native features
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if model.settings?.mode != .remote {
+                        SidebarNavRow(
+                            title: "Memory",
+                            icon: .memory,
+                            selected: destination == .section(.memory)
+                        ) { destination = .section(.memory) }
+
+                        SidebarNavRow(
+                            title: "Goals",
+                            icon: .goals,
+                            selected: destination == .goals
+                        ) { destination = .goals }
+
+                        SidebarNavRow(
+                            title: "Routines",
+                            icon: .routines,
+                            selected: destination == .section(.routines)
+                        ) { destination = .section(.routines) }
+
+                        SidebarNavRow(
+                            title: "Integrations",
+                            icon: .integrations,
+                            selected: destination == .integrations
+                        ) { destination = .integrations }
+                    }
+
+                    // Focused Projects (each backed by its own folder + continuous session)
+                    if model.settings?.mode != .remote {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Projects")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                Spacer()
+                                Button {
+                                    showsNewProjectSheet = true
+                                } label: {
+                                    BrianIcon(kind: .plus, size: 12.5, strokeWidth: 1.8)
+                                        .foregroundStyle(BrianTheme.secondaryInk)
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("New project")
+                                .accessibilityLabel("New project")
+                            }
+                            .padding(.leading, 10)
+                            .padding(.trailing, 4)
+                            .padding(.top, 16)
+                            .padding(.bottom, 2)
+
+                            if model.projects.isEmpty {
+                                Button {
+                                    showsNewProjectSheet = true
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        BrianIcon(kind: .folder, size: 13.5, strokeWidth: 1.55)
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                        Text("Create a project…")
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(BrianTheme.secondaryInk)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                ForEach(model.projects) { project in
+                                    SidebarProjectRow(
+                                        project: project,
+                                        selected: destination == .chat && model.activeProjectID == project.id,
+                                        onSelect: {
+                                            destination = .chat
+                                            model.selectProject(project.id)
+                                            composerFocused = true
+                                        },
+                                        onRename: { newName in
+                                            model.renameProject(project.id, name: newName)
+                                        },
+                                        onReveal: {
+                                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.directoryPath)])
+                                        },
+                                        onRemove: {
+                                            model.removeProject(project.id)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+            }
+
+            // Pinned sidebar footer (connection status + Quick Chat launcher)
+            Rectangle()
+                .fill(BrianTheme.border)
+                .frame(height: 1)
+
+            HStack(spacing: 8) {
+                Button {
+                    showsBlobPicker.toggle()
+                } label: {
+                    BrianMark(size: 24, state: brianBlobState)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Customize Brian's look")
+                .accessibilityLabel("Customize Brian")
+                .popover(isPresented: $showsBlobPicker, arrowEdge: .top) {
+                    BrianBlobPickerView()
+                }
+
+                Button {
+                    showsConnectionPopover.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 5) {
+                                Text("Brian")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(BrianTheme.ink)
+                                Circle()
+                                    .fill(statusColor)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text(model.settings?.mode == .remote ? "Remote" : "Local RPC")
+                                .font(.system(size: 11))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                        }
+                        BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showsConnectionPopover, arrowEdge: .top) {
+                    connectionPopover
+                }
+
+                Spacer()
+
+                if quickChat.isEnabled {
+                    SubtleIconButton(icon: .windowFloat, label: "Open Quick chat") {
+                        quickChat.show()
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(BrianTheme.sidebarTint)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private var hasConversation: Bool {
+        !model.snapshot.messages.isEmpty || !(model.snapshot.sessionName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    private var conversationTitle: String {
+        if let name = model.snapshot.sessionName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if let firstUser = model.snapshot.messages.first(where: { $0.role == .user }) {
+            return firstUser.text
+        }
+        return "New chat"
+    }
+
+    // MARK: - Main Canvas
+
+    @ViewBuilder
+    private var mainCanvas: some View {
+        VStack(spacing: 0) {
+            if !showsSidebar || destination != .chat || !model.snapshot.messages.isEmpty {
+                canvasTopBar
+            }
+
+            switch destination {
+            case .chat:
+                if model.activeProjectID == nil && brianTabMode == .board {
+                    HomePinboardView(
+                        model: model,
+                        pinboard: model.home,
+                        goals: model.goals,
+                        workbench: model.workbench,
+                        selectedPin: $selectedPin,
+                        onOpenGoals: { destination = .goals },
+                        onOpenRoutines: { destination = .section(.routines) }
+                    )
+                    bottomComposerArea
+                } else if model.snapshot.messages.isEmpty {
+                    emptyHome
+                } else {
+                    transcript
+                    bottomComposerArea
+                }
+            case .goals:
+                GoalsPage(
+                    model: model,
+                    goals: model.goals,
+                    onWorkOnGoal: { goal in
+                        destination = .chat
+                        brianTabMode = .chat
+                        var prompt = "Let's work on this goal: \(goal.title)"
+                        if !goal.notes.isEmpty {
+                            prompt += "\n\nContext: \(goal.notes)"
+                        }
+                        let remaining = goal.steps.filter { !$0.done }.map(\.title)
+                        if !remaining.isEmpty {
+                            prompt += "\n\nRemaining steps:\n" + remaining.map { "- \($0)" }.joined(separator: "\n")
+                        }
+                        _ = model.send(prompt)
+                        composerFocused = true
+                    }
+                )
+            case .integrations:
+                IntegrationsPage(model: model, workbench: model.workbench)
+            case .section(let section):
+                AgentSectionPage(model: model, workbench: model.workbench, section: section)
             }
         }
     }
 
-    private var connectionBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var canvasTopBar: some View {
+        HStack(spacing: 8) {
+            if !showsSidebar {
+                SubtleIconButton(icon: .sidebar, label: "Show sidebar") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showsSidebar = true
+                    }
+                }
+            }
+
+            if destination == .chat && model.activeProjectID == nil {
+                BrianSegmentedControl(
+                    options: BrianTabMode.allCases,
+                    label: { $0.rawValue },
+                    selection: $brianTabMode
+                )
+            } else if destination == .chat && !model.snapshot.messages.isEmpty {
+                Text(sessionTitle)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+        }
+        .padding(.leading, showsSidebar ? 20 : 78)
+        .padding(.trailing, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - Connection Popover
+
+    private var connectionPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(statusColor)
                     .frame(width: 8, height: 8)
-                    .accessibilityLabel(model.snapshot.statusLine)
                 Text(model.snapshot.statusLine)
-                    .font(.callout)
-                    .lineLimit(1)
-                Spacer()
-                if model.snapshot.phase == .streaming {
-                    Button("Stop") { model.abort() }
-                } else {
-                    Button("Reconnect") { model.reconnect() }
-                        .disabled(model.isBusy)
-                }
-                Button("Change") { model.changeConnection() }
-                Button(showsTools ? "Hide tools" : "Tools") { showsTools.toggle() }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(BrianTheme.ink)
             }
-            Text(model.settings?.mode == .remote ? model.remoteAddress : model.executablePath)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.settings?.mode == .remote ? "Server" : "Executable")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                Text(model.settings?.mode == .remote ? model.remoteAddress : model.executablePath)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(BrianTheme.ink)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+            }
+
             if model.settings?.mode != .remote {
-                Text("Working directory \(model.workingDirectoryPath)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Working directory")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    Text(model.workingDirectoryPath)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(BrianTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button("Reconnect") {
+                    showsConnectionPopover = false
+                    model.reconnect()
+                }
+                .disabled(model.isBusy)
+
+                Button("Change connection") {
+                    showsConnectionPopover = false
+                    model.changeConnection()
+                }
+            }
+            .controlSize(.small)
         }
-        .padding(12)
+        .padding(14)
+        .frame(width: 300)
     }
+
+    // MARK: - Centered Empty Home
+
+    private var emptyHome: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 40)
+
+            VStack(spacing: 24) {
+                if let project = model.activeProject {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 10) {
+                            BrianIcon(kind: .folder, size: 22, strokeWidth: 1.65)
+                                .foregroundStyle(BrianTheme.ink)
+                            Text(project.name)
+                                .font(NewSpiritFont.font(size: 32))
+                                .foregroundStyle(BrianTheme.ink)
+                        }
+                        Text(project.directoryPath)
+                            .font(.system(size: 12))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        BrianMark(size: 32)
+                        Text(greetingText)
+                            .font(NewSpiritFont.font(size: 32))
+                            .foregroundStyle(BrianTheme.ink)
+                    }
+                }
+
+                VStack(spacing: 10) {
+                    if !model.snapshot.pendingDialogs.isEmpty {
+                        DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
+                            model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                        }
+                    }
+                    slashPopover
+                    composerCard(placeholder: "How can I help you today?")
+                    composerFooterRow
+                    if let hint = emptyStatusHint {
+                        HStack(spacing: 8) {
+                            Text(hint)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                            if case .failed = model.snapshot.phase {
+                                Button("Reconnect") { model.reconnect() }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(BrianTheme.ink)
+                            } else if case .exited = model.snapshot.phase {
+                                Button("Reconnect") { model.reconnect() }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(BrianTheme.ink)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .frame(maxWidth: 640)
+            }
+            .padding(.horizontal, 36)
+
+            Spacer(minLength: 72)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Centered Transcript
 
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if model.snapshot.messages.isEmpty {
-                        Text(emptyText)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(model.snapshot.messages) { message in
-                        MessageRow(message: message)
-                            .id(message.id)
-                    }
-                }
-                .padding(16)
-            }
-            .scrollContentBackground(.hidden)
-            .onChange(of: scrollToken) { _, _ in
-                guard let id = model.snapshot.messages.last?.id else { return }
-                withAnimation(.easeOut(duration: 0.12)) {
-                    proxy.scrollTo(id, anchor: .bottom)
-                }
-            }
-        }
-    }
-
-    private var stderrDisclosure: some View {
-        DisclosureGroup("brian stderr") {
-            Text(model.snapshot.stderr)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !slashSuggestions.isEmpty {
-                ForEach(slashSuggestions.prefix(6)) { command in
-                    Button {
-                        model.insertCommand(command.name)
-                    } label: {
-                        HStack {
-                            Text("/\(command.name)")
-                            if !command.detail.isEmpty {
-                                Text(command.detail)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
+                        MessageRow(
+                            message: message,
+                            forkEntryID: forkEntryID(forMessageAt: index),
+                            canFork: model.snapshot.canSend && model.settings?.mode != .remote,
+                            onFork: { entryID in
+                                model.forkSession(entryID: entryID)
                             }
-                            Spacer()
-                            Text(command.source)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        )
+                        .id(message.id)
+                    }
+                }
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.top, 16)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: scrollToken) { _, _ in
+                guard let last = model.snapshot.messages.last else { return }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    private var bottomComposerArea: some View {
+        VStack(spacing: 8) {
+            if !model.snapshot.pendingDialogs.isEmpty {
+                DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
+                    model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                }
+            }
+            slashPopover
+            composerCard(placeholder: "Reply to Brian…")
+            composerFooterRow
+        }
+        .frame(maxWidth: 680)
+        .padding(.horizontal, 32)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Slash Suggestions
+
+    private var slashMatches: [SlashCommand] {
+        guard model.settings?.mode != .remote else { return [] }
+        return SlashSuggestions.matches(for: model.prompt, in: model.snapshot.commands)
+    }
+
+    @ViewBuilder
+    private var slashPopover: some View {
+        let matches = slashMatches
+        if !matches.isEmpty {
+            VStack(spacing: 2) {
+                ForEach(matches) { command in
+                    SlashRowButton(command: command) {
+                        model.insertCommand(command.name)
+                        composerFocused = true
+                    }
+                }
+            }
+            .padding(6)
+            .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
+        }
+    }
+
+    // MARK: - Elevated Rounded Composer
+
+    private func composerCard(placeholder: String) -> some View {
+        let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isStreaming = model.snapshot.phase == .streaming
+        let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || isStreaming)
+        let activePlaceholder = isStreaming ? "Send a follow-up while Brian works…" : placeholder
+        return VStack(alignment: .leading, spacing: 10) {
+            if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
+                HStack(spacing: 6) {
+                    BrianIcon(kind: .pin, size: 11, strokeWidth: 1.6)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    Text("Replying to \(pin.title)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button {
+                        selectedPin = nil
+                    } label: {
+                        BrianIcon(kind: .close, size: 11, strokeWidth: 1.8)
+                            .foregroundStyle(BrianTheme.secondaryInk)
                     }
                     .buttonStyle(.plain)
+                    .help("Clear reply context")
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            composerField
-        }
-    }
 
-    private var composerField: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message Brian", text: $model.prompt, axis: .vertical)
+            TextField(
+                selectedPin != nil && destination == .chat && model.activeProjectID == nil
+                    ? "Reply to \(selectedPin!.title)…"
+                    : activePlaceholder,
+                text: $model.prompt,
+                axis: .vertical
+            )
                 .textFieldStyle(.plain)
-                .lineLimit(1...6)
+                .font(.system(size: 14.5))
+                .foregroundStyle(BrianTheme.ink)
+                .lineLimit(1...8)
                 .focused($composerFocused)
-                .onSubmit { model.send() }
-            Button {
-                model.send()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
+                .disabled(model.snapshot.phase != .ready && !isStreaming)
+                .onSubmit {
+                    if canSend {
+                        submitComposer()
+                    }
+                }
+                .padding(.top, 2)
+
+            HStack(spacing: 8) {
+                if model.settings?.mode != .remote {
+                    SubtleIconButton(icon: .plus, label: "Slash commands") {
+                        if !model.prompt.hasPrefix("/") {
+                            model.prompt = "/"
+                        }
+                        composerFocused = true
+                    }
+                }
+
+                if !model.snapshot.stderr.isEmpty {
+                    Button {
+                        showsStderrPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            BrianIcon(kind: .info, size: 12, strokeWidth: 1.7)
+                            Text("Logs")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(BrianTheme.hoverFill, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showsStderrPopover, arrowEdge: .top) {
+                        ScrollView {
+                            Text(model.snapshot.stderr)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                        }
+                        .frame(width: 440, height: 220)
+                    }
+                }
+
+                Spacer()
+
+                if quickChat.isEnabled && quickChat.voiceEnabled {
+                    SubtleIconButton(icon: .mic, label: "Voice input (Quick chat)") {
+                        quickChat.show()
+                        quickChat.toggleMic()
+                    }
+                }
+
+                if isStreaming {
+                    Button {
+                        model.abort()
+                    } label: {
+                        BrianIcon(kind: .stop, size: 12.5, strokeWidth: 1.7)
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(width: 30, height: 30)
+                            .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop generating")
+                    .accessibilityLabel("Stop")
+                }
+
+                Button {
+                    submitComposer()
+                } label: {
+                    BrianIcon(kind: .arrowUp, size: 14.5, strokeWidth: 2.0)
+                        .foregroundStyle(BrianTheme.onAccent)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            canSend ? BrianTheme.accent : BrianTheme.accent.opacity(0.26),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: [.command])
+                .help(isStreaming ? "Send while working (⌘↩)" : "Send (⌘↩)")
+                .accessibilityLabel(isStreaming ? "Send while working" : "Send")
             }
-            .buttonStyle(.borderless)
-            .disabled(!canSend)
-            .keyboardShortcut(.return, modifiers: [.command])
-            .help("Send (⌘↩)")
-            .accessibilityLabel("Send")
         }
-        .padding(12)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(composerFocused ? BrianTheme.borderStrong : BrianTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.05), radius: 14, y: 4)
     }
 
-    private var slashSuggestions: [SlashCommand] {
-        guard model.settings?.mode != .remote else { return [] }
+    private func submitComposer() {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("/"), !trimmed.contains(" ") else { return [] }
-        let query = String(trimmed.dropFirst()).lowercased()
-        return model.snapshot.commands.filter { command in
-            query.isEmpty || command.name.lowercased().contains(query)
+        guard !trimmed.isEmpty else { return }
+        if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
+            let bodyPart = pin.body.isEmpty ? "" : "\n\(pin.body)"
+            let composed = "[Replying to \(pin.kind.rawValue): \(pin.title)\(bodyPart)]\n\n\(trimmed)"
+            model.prompt = ""
+            selectedPin = nil
+            brianTabMode = .chat
+            _ = model.send(composed)
+        } else {
+            brianTabMode = .chat
+            model.send()
         }
     }
 
-    private var canSend: Bool {
-        model.snapshot.canSend && !model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Subtle metadata row directly below the composer (folder on left, model + mode on right).
+    private var composerFooterRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                showsConnectionPopover = true
+            } label: {
+                HStack(spacing: 5) {
+                    BrianIcon(kind: .folder, size: 12.5, strokeWidth: 1.65)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    Text(folderDisplayName)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink.opacity(0.85))
+                        .lineLimit(1)
+                    BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            modelPicker
+
+            Text(model.settings?.mode == .remote ? "Remote" : "Local")
+                .font(.system(size: 12.5))
+                .foregroundStyle(BrianTheme.secondaryInk)
+        }
+        .padding(.horizontal, 10)
     }
 
-    private var emptyText: String {
+    @ViewBuilder
+    private var modelPicker: some View {
+        let label = shortModelLabel
+        if model.settings?.mode != .remote && !model.snapshot.models.isEmpty {
+            Menu {
+                ForEach(model.snapshot.models) { choice in
+                    Button {
+                        model.useModel(provider: choice.provider, modelID: choice.modelID)
+                    } label: {
+                        Text(choice.name.isEmpty ? choice.modelID : choice.name)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(label)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink.opacity(0.85))
+                        .lineLimit(1)
+                    BrianIcon(kind: .chevronDown, size: 11, strokeWidth: 1.75)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        } else if !label.isEmpty {
+            Text(label)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(BrianTheme.ink.opacity(0.85))
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var folderDisplayName: String {
+        if model.settings?.mode == .remote {
+            return model.remoteAddress.isEmpty ? "Remote host" : model.remoteAddress
+        }
+        let path = model.workingDirectoryPath
+        guard !path.isEmpty else { return "Project or folder" }
+        let last = URL(fileURLWithPath: path).lastPathComponent
+        return last.isEmpty ? path : last
+    }
+
+    private func forkEntryID(forMessageAt index: Int) -> String? {
+        let messages = model.snapshot.messages
+        guard index < messages.count, messages[index].role == .assistant else { return nil }
+        let points = model.snapshot.forkPoints
+        guard !points.isEmpty else { return nil }
+        // Match the preceding user turn's prompt text to its RPC fork point.
+        if let userMsg = messages[..<index].last(where: { $0.role == .user }) {
+            let trimmed = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let match = points.last(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) {
+                return match.entryID
+            }
+            let userTurnIndex = messages[...index].filter { $0.role == .user }.count - 1
+            if userTurnIndex >= 0 && userTurnIndex < points.count {
+                return points[userTurnIndex].entryID
+            }
+        }
+        return points.last?.entryID
+    }
+
+    private var sessionTitle: String {
+        if let project = model.activeProject {
+            return project.name
+        }
+        return conversationTitle
+    }
+
+    private var shortModelLabel: String {
+        guard let raw = model.snapshot.modelLabel, !raw.isEmpty else { return "" }
+        if let slash = raw.lastIndex(of: "/") {
+            return String(raw[raw.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
+        }
+        return raw
+    }
+
+    private var greetingText: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let period: String
+        switch hour {
+        case 5..<12: period = "Good morning"
+        case 12..<18: period = "Good afternoon"
+        default: period = "Good evening"
+        }
+        let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = full.split(separator: " ").first.map(String.init) ?? ""
+        if first.isEmpty || first.lowercased() == "devin" || first.lowercased() == "user" {
+            return period
+        }
+        return "\(period), \(first)"
+    }
+
+    private var emptyStatusHint: String? {
         switch model.snapshot.phase {
         case .idle, .launching:
-            return model.settings?.mode == .remote ? "Connecting to brian serve." : "Starting brian."
-        case .ready:
-            return model.settings?.mode == .remote
-                ? "Send a prompt. brian serve sends the whole reply at once."
-                : "Send a prompt. The reply streams from brian."
-        case .streaming:
-            return model.settings?.mode == .remote ? "Waiting for the reply." : "Waiting for brian."
+            return model.settings?.mode == .remote ? "Connecting to brian serve…" : "Starting brian…"
+        case .ready, .streaming:
+            return nil
         case .failed(let message):
             return message
         case .exited:
-            return "The brian process has exited. Reconnect to start it again."
+            return "The brian process exited."
         }
     }
 
     private var statusColor: Color {
         switch model.snapshot.phase {
+        case .idle, .launching:
+            return Color(red: 0.85, green: 0.62, blue: 0.22)
         case .ready:
-            return .green
-        case .launching, .streaming:
-            return .orange
+            return Color(red: 0.24, green: 0.64, blue: 0.36)
+        case .streaming:
+            return BrianTheme.ink
         case .failed, .exited:
-            return .red
-        case .idle:
-            return .secondary
+            return Color(red: 0.82, green: 0.28, blue: 0.24)
         }
     }
 
     private var scrollToken: String {
-        model.snapshot.messages.map { "\($0.id.uuidString):\($0.text.count):\($0.isComplete)" }.joined(separator: "|")
+        let last = model.snapshot.messages.last
+        return "\(model.snapshot.messages.count)-\(last?.id.uuidString ?? "")-\(last?.text.count ?? 0)"
     }
 }
 
+// MARK: - Sidebar Rows
+
+private struct SidebarNavRow: View {
+    let title: String
+    let icon: BrianIcon.Kind
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                BrianIcon(kind: icon, size: 15, strokeWidth: selected ? 1.8 : 1.6)
+                    .foregroundStyle(selected ? BrianTheme.ink : BrianTheme.secondaryInk)
+                    .frame(width: 20, height: 20)
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? BrianTheme.ink : BrianTheme.ink.opacity(0.84))
+                Spacer()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(BrianTheme.elevated)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(BrianTheme.hoverFill)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct SidebarProjectRow: View {
+    let project: BrianProject
+    let selected: Bool
+    let onSelect: () -> Void
+    let onRename: (String) -> Void
+    let onReveal: () -> Void
+    let onRemove: () -> Void
+
+    @State private var hovering = false
+    @State private var showsMenu = false
+    @State private var isRenaming = false
+    @State private var draftName = ""
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isRenaming {
+                TextField("Project name", text: $draftName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(BrianTheme.ink)
+                    .focused($renameFocused)
+                    .onSubmit { commitRename() }
+                    .onExitCommand { isRenaming = false }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 8)
+                    .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
+                    )
+            } else {
+                Button(action: onSelect) {
+                    let identity = BrianBlobStore.projectIdentity(for: project.id)
+                    HStack(spacing: 9) {
+                        BrianBlobView(
+                            shape: identity.shape,
+                            color: identity.color,
+                            size: 18,
+                            state: .idle,
+                            animated: selected
+                        )
+                        Text(project.name)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? BrianTheme.ink : BrianTheme.ink.opacity(0.84))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showsMenu.toggle()
+                } label: {
+                    BrianIcon(kind: .ellipsis, size: 14, strokeWidth: 1.7)
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            showsMenu ? BrianTheme.hoverFill : .clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering || showsMenu ? 1 : 0)
+                .allowsHitTesting(hovering || showsMenu)
+                .help("Project options")
+                .accessibilityLabel("Project options")
+                .popover(isPresented: $showsMenu, arrowEdge: .trailing) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            showsMenu = false
+                            draftName = project.name
+                            isRenaming = true
+                            DispatchQueue.main.async { renameFocused = true }
+                        } label: {
+                            HStack(spacing: 8) {
+                                BrianIcon(kind: .pencil, size: 13, strokeWidth: 1.65)
+                                Text("Rename")
+                                    .font(.system(size: 13))
+                            }
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showsMenu = false
+                            onReveal()
+                        } label: {
+                            HStack(spacing: 8) {
+                                BrianIcon(kind: .folder, size: 13, strokeWidth: 1.65)
+                                Text("Reveal folder")
+                                    .font(.system(size: 13))
+                            }
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().padding(.vertical, 2)
+
+                        Button {
+                            showsMenu = false
+                            onRemove()
+                        } label: {
+                            HStack(spacing: 8) {
+                                BrianIcon(kind: .close, size: 13, strokeWidth: 1.65)
+                                Text("Remove")
+                                    .font(.system(size: 13))
+                            }
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(6)
+                    .frame(width: 150)
+                }
+            }
+        }
+        .padding(.horizontal, isRenaming ? 2 : 9)
+        .padding(.vertical, isRenaming ? 1 : 6)
+        .background {
+            if !isRenaming {
+                if selected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(BrianTheme.elevated)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(BrianTheme.hoverFill)
+                }
+            }
+        }
+        .onHover { hovering = $0 }
+    }
+
+    private func commitRename() {
+        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        isRenaming = false
+        guard !trimmed.isEmpty, trimmed != project.name else { return }
+        onRename(trimmed)
+    }
+}
+
+private struct NewProjectSheet: View {
+    let onCreate: (String, URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var folderURL: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New project")
+                .font(NewSpiritFont.font(size: 22))
+                .foregroundStyle(BrianTheme.ink)
+
+            Text("Creates a focused Brian session bound to a folder and its .brian context alongside your global memory.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(BrianTheme.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Folder")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                HStack(spacing: 8) {
+                    Text(folderURL?.path ?? "Choose a folder…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(folderURL == nil ? BrianTheme.secondaryInk : BrianTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 1)
+                        )
+                    BrianSecondaryButton(title: "Browse", icon: .folder) {
+                        chooseFolder()
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "Project name", text: $name)
+            }
+
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(title: "Create project", disabled: folderURL == nil) {
+                    guard let folderURL else { return }
+                    onCreate(name, folderURL)
+                    dismiss()
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 420)
+        .background(BrianTheme.canvas)
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            folderURL = url
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                name = url.lastPathComponent
+            }
+        }
+    }
+}
+
+private struct SidebarConversationRow: View {
+    let title: String
+    let selected: Bool
+    let canModify: Bool
+    let onSelect: () -> Void
+    let onRename: (String) -> Void
+    let onClone: () -> Void
+
+    @State private var hovering = false
+    @State private var showsMenu = false
+    @State private var isRenaming = false
+    @State private var draftName = ""
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if isRenaming {
+                TextField("Rename chat", text: $draftName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(BrianTheme.ink)
+                    .focused($renameFocused)
+                    .onSubmit { commitRename() }
+                    .onExitCommand { isRenaming = false }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 8)
+                    .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
+                    )
+            } else {
+                Button(action: onSelect) {
+                    Text(title)
+                        .font(.system(size: 13, weight: selected ? .medium : .regular))
+                        .foregroundStyle(BrianTheme.ink.opacity(selected ? 1.0 : 0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if canModify {
+                    Button {
+                        showsMenu.toggle()
+                    } label: {
+                        BrianIcon(kind: .ellipsis, size: 14, strokeWidth: 1.7)
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                showsMenu ? BrianTheme.hoverFill : .clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(hovering || showsMenu ? 1 : 0)
+                    .allowsHitTesting(hovering || showsMenu)
+                    .help("Conversation options")
+                    .accessibilityLabel("Conversation options")
+                    .popover(isPresented: $showsMenu, arrowEdge: .trailing) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Button {
+                                showsMenu = false
+                                draftName = title
+                                isRenaming = true
+                                DispatchQueue.main.async { renameFocused = true }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    BrianIcon(kind: .pencil, size: 13, strokeWidth: 1.65)
+                                    Text("Rename")
+                                        .font(.system(size: 13))
+                                }
+                                .foregroundStyle(BrianTheme.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                showsMenu = false
+                                onClone()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    BrianIcon(kind: .copy, size: 13, strokeWidth: 1.65)
+                                    Text("Clone")
+                                        .font(.system(size: 13))
+                                }
+                                .foregroundStyle(BrianTheme.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(6)
+                        .frame(width: 140)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, isRenaming ? 2 : 9)
+        .padding(.vertical, isRenaming ? 1 : 6)
+        .background {
+            if !isRenaming {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(BrianTheme.selectedFill)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(BrianTheme.hoverFill)
+                }
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if canModify {
+                Button("Rename") {
+                    draftName = title
+                    isRenaming = true
+                    DispatchQueue.main.async { renameFocused = true }
+                }
+                Button("Clone") { onClone() }
+            }
+        }
+    }
+
+    private func commitRename() {
+        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        isRenaming = false
+        guard !trimmed.isEmpty, trimmed != title else { return }
+        onRename(trimmed)
+    }
+}
+
+// MARK: - Message Row
+
 private struct MessageRow: View {
     let message: ChatMessage
+    let forkEntryID: String?
+    let canFork: Bool
+    let onFork: (String) -> Void
+    @State private var copied = false
 
     var body: some View {
         switch message.role {
         case .user:
             HStack {
-                Spacer(minLength: 64)
+                Spacer(minLength: 88)
                 Text(message.text)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 10)
+                    .background(BrianTheme.userBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+
         case .assistant:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Brian")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(assistantText)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 10) {
+                MarkdownText(
+                    text: message.isComplete ? message.text : message.text + "▍",
+                    fontSize: 14.5
+                )
+
+                if message.isComplete && !message.text.isEmpty {
+                    HStack(spacing: 4) {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.text, forType: .string)
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                copied = false
+                            }
+                        } label: {
+                            BrianIcon(kind: copied ? .check : .copy, size: 13.5, strokeWidth: 1.65)
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                                .frame(width: 26, height: 26)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy reply")
+                        .accessibilityLabel("Copy reply")
+
+                        if let forkEntryID, canFork {
+                            Button {
+                                onFork(forkEntryID)
+                            } label: {
+                                BrianIcon(kind: .fork, size: 13.5, strokeWidth: 1.65)
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .frame(width: 26, height: 26)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Fork from this message")
+                            .accessibilityLabel("Fork from this message")
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 2)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
         case .status:
-            Text(message.text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(BrianTheme.secondaryInk.opacity(0.45))
+                    .frame(width: 5, height: 5)
+                Text(message.text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+}
 
-    private var assistantText: String {
-        if message.isComplete || message.text.isEmpty {
-            return message.text
+private struct SlashRowButton: View {
+    let command: SlashCommand
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text("/\(command.name)")
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(BrianTheme.ink)
+                if !command.detail.isEmpty {
+                    Text(command.detail)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(hovering ? BrianTheme.hoverFill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
-        return message.text + "▍"
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 #endif

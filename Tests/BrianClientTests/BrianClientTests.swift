@@ -160,6 +160,30 @@ final class BrianClientTests: XCTestCase {
         XCTAssertTrue(session.snapshot.messages.contains { $0.text.contains("Run it?") })
     }
 
+    func testPromptWhileStreamingSendsSteerBehavior() throws {
+        let transport = ScriptedTransport()
+        let session = BrianSession(
+            configuration: BrianLaunchConfiguration(
+                executableURL: URL(fileURLWithPath: "/usr/bin/brian"),
+                arguments: ["--mode", "rpc", "--no-session"],
+                workingDirectory: nil
+            ),
+            transport: transport
+        )
+        try session.start()
+        try session.sendPrompt("First task")
+        XCTAssertEqual(session.snapshot.phase, .streaming)
+        try session.sendPrompt("Also include tests")
+        XCTAssertEqual(session.snapshot.phase, .streaming)
+        let first = try jsonObject(transport.written[1])
+        XCTAssertNil(first["streamingBehavior"])
+        let second = try jsonObject(transport.written[2])
+        XCTAssertEqual(second["type"] as? String, "prompt")
+        XCTAssertEqual(second["message"] as? String, "Also include tests")
+        XCTAssertEqual(second["streamingBehavior"] as? String, "steer")
+        XCTAssertEqual(session.snapshot.messages.filter { $0.role == .user }.map(\.text), ["First task", "Also include tests"])
+    }
+
     func testChildProcessStreamsSplitRecord() throws {
         let node = try nodeExecutable()
         let fixture = URL(fileURLWithPath: #filePath)

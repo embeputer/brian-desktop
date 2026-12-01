@@ -36,6 +36,593 @@ enum AgentSection: String, CaseIterable, Identifiable {
     }
 }
 
+struct GoalsPage: View {
+    @ObservedObject var model: DesktopModel
+    @ObservedObject var goals: GoalsStore
+    let onWorkOnGoal: (BrianGoal) -> Void
+
+    enum GoalTab: String, CaseIterable, Identifiable {
+        case active = "Active"
+        case completed = "Completed"
+        var id: String { rawValue }
+    }
+
+    @State private var tab: GoalTab = .active
+    @State private var showsNewGoal = false
+
+    private var visibleGoals: [BrianGoal] {
+        goals.goals.filter { tab == .completed ? $0.completed : !$0.completed }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Text("Goals")
+                    .font(NewSpiritFont.font(size: 26))
+                    .foregroundStyle(BrianTheme.ink)
+
+                BrianSegmentedControl(
+                    options: GoalTab.allCases,
+                    label: { $0.rawValue },
+                    selection: $tab
+                )
+
+                Spacer()
+
+                BrianPrimaryButton(title: "New goal") {
+                    showsNewGoal = true
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(BrianTheme.border)
+                .frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if visibleGoals.isEmpty {
+                        VStack(spacing: 10) {
+                            BrianIcon(kind: .goals, size: 26, strokeWidth: 1.4)
+                                .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
+                            Text(tab == .active ? "No active goals" : "No completed goals")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(BrianTheme.ink)
+                            Text(tab == .active ? "Track outcomes you want Brian to push forward with you." : "Completed goals will appear here.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                            if tab == .active {
+                                BrianSecondaryButton(title: "Create a goal", icon: .plus) {
+                                    showsNewGoal = true
+                                }
+                                .padding(.top, 4)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 64)
+                    } else {
+                        ForEach(Array(visibleGoals.enumerated()), id: \.element.id) { index, goal in
+                            GoalRow(
+                                goal: goal,
+                                onToggleStep: { stepID in
+                                    goals.toggleStep(goalID: goal.id, stepID: stepID)
+                                },
+                                onAddStep: { stepTitle in
+                                    goals.addStep(goalID: goal.id, title: stepTitle)
+                                },
+                                onWorkOn: { onWorkOnGoal(goal) },
+                                onToggleCompleted: { goals.toggleCompleted(goal.id) },
+                                onRemove: { goals.removeGoal(goal.id) }
+                            )
+                            if index < visibleGoals.count - 1 {
+                                Rectangle()
+                                    .fill(BrianTheme.border)
+                                    .frame(height: 1)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(BrianTheme.canvas)
+        .sheet(isPresented: $showsNewGoal) {
+            NewGoalSheet(defaultProjectName: model.activeProject?.name) { title, notes, steps, projectName in
+                goals.addGoal(title: title, notes: notes, steps: steps, projectName: projectName)
+            }
+        }
+    }
+}
+
+private struct GoalRow: View {
+    let goal: BrianGoal
+    let onToggleStep: (UUID) -> Void
+    let onAddStep: (String) -> Void
+    let onWorkOn: () -> Void
+    let onToggleCompleted: () -> Void
+    let onRemove: () -> Void
+
+    @State private var hovering = false
+    @State private var showsMenu = false
+    @State private var isAddingStep = false
+    @State private var newStep = ""
+    @FocusState private var stepFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Text(goal.title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(goal.completed ? BrianTheme.secondaryInk : BrianTheme.ink)
+                    .strikethrough(goal.completed, color: BrianTheme.secondaryInk)
+
+                if !goal.steps.isEmpty {
+                    Text("\(goal.completedStepCount)/\(goal.steps.count)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(BrianTheme.surface, in: Capsule())
+                }
+
+                if let projectName = goal.projectName, !projectName.isEmpty {
+                    Text(projectName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(BrianTheme.surface, in: Capsule())
+                }
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    if !goal.completed {
+                        BrianSecondaryButton(title: "Work on", action: onWorkOn)
+                    }
+
+                    Button {
+                        showsMenu.toggle()
+                    } label: {
+                        BrianIcon(kind: .ellipsis, size: 15, strokeWidth: 1.7)
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                showsMenu ? BrianTheme.hoverFill : .clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Goal actions")
+                    .accessibilityLabel("Goal actions")
+                    .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if !goal.completed {
+                                Button {
+                                    showsMenu = false
+                                    isAddingStep = true
+                                    DispatchQueue.main.async { stepFocused = true }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        BrianIcon(kind: .plus, size: 13, strokeWidth: 1.7)
+                                        Text("Add step")
+                                            .font(.system(size: 13))
+                                    }
+                                    .foregroundStyle(BrianTheme.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                showsMenu = false
+                                onToggleCompleted()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    BrianIcon(kind: .check, size: 13, strokeWidth: 1.7)
+                                    Text(goal.completed ? "Reopen" : "Mark complete")
+                                        .font(.system(size: 13))
+                                }
+                                .foregroundStyle(BrianTheme.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.vertical, 2)
+
+                            Button {
+                                showsMenu = false
+                                onRemove()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    BrianIcon(kind: .close, size: 13, strokeWidth: 1.7)
+                                    Text("Delete")
+                                        .font(.system(size: 13))
+                                }
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(6)
+                        .frame(width: 154)
+                    }
+                }
+                .opacity(hovering || showsMenu ? 1 : 0.72)
+            }
+
+            if !goal.notes.isEmpty {
+                Text(goal.notes)
+                    .font(.system(size: 13))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !goal.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(goal.steps) { step in
+                        Button {
+                            onToggleStep(step.id)
+                        } label: {
+                            HStack(spacing: 9) {
+                                ZStack {
+                                    Circle()
+                                        .fill(step.done ? BrianTheme.accent : .clear)
+                                        .frame(width: 15, height: 15)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(step.done ? BrianTheme.accent : BrianTheme.borderStrong, lineWidth: 1.2)
+                                        )
+                                    if step.done {
+                                        BrianIcon(kind: .check, size: 9, strokeWidth: 2.2)
+                                            .foregroundStyle(BrianTheme.onAccent)
+                                    }
+                                }
+                                Text(step.title)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(step.done ? BrianTheme.secondaryInk : BrianTheme.ink)
+                                    .strikethrough(step.done, color: BrianTheme.secondaryInk)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if isAddingStep {
+                HStack(spacing: 8) {
+                    TextField("Step title…", text: $newStep)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(BrianTheme.ink)
+                        .focused($stepFocused)
+                        .onSubmit { commitStep() }
+                        .onExitCommand { isAddingStep = false; newStep = "" }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(BrianTheme.borderStrong, lineWidth: 1)
+                        )
+                    BrianPrimaryButton(title: "Add", disabled: newStep.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                        commitStep()
+                    }
+                    BrianSecondaryButton(title: "Cancel") {
+                        isAddingStep = false
+                        newStep = ""
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 18)
+        .onHover { hovering = $0 }
+    }
+
+    private func commitStep() {
+        let trimmed = newStep.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onAddStep(trimmed)
+        newStep = ""
+        isAddingStep = false
+    }
+}
+
+private struct NewGoalSheet: View {
+    let defaultProjectName: String?
+    let onCreate: (String, String, [String], String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var notes = ""
+    @State private var stepsText = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New goal")
+                .font(NewSpiritFont.font(size: 22))
+                .foregroundStyle(BrianTheme.ink)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Title")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "What do you want to get done?", text: $title)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Notes")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "Context or target outcome (optional)", text: $notes, axis: .vertical, lineLimit: 2...4)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Steps")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "One step per line (optional)", text: $stepsText, axis: .vertical, lineLimit: 2...5)
+            }
+
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(title: "Create goal", disabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                    let lines = stepsText.components(separatedBy: .newlines)
+                    onCreate(title, notes, lines, defaultProjectName)
+                    dismiss()
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(BrianTheme.canvas)
+    }
+}
+
+struct IntegrationsPage: View {
+    @ObservedObject var model: DesktopModel
+    @ObservedObject var workbench: AgentWorkbench
+    @State private var tab: IntegrationTab = .mcp
+    @State private var showsAddServer = false
+    @State private var showsAddSkill = false
+
+    enum IntegrationTab: String, CaseIterable, Identifiable {
+        case mcp = "MCP"
+        case skills = "Skills"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Text("Integrations")
+                    .font(NewSpiritFont.font(size: 26))
+                    .foregroundStyle(BrianTheme.ink)
+                BrianSegmentedControl(
+                    options: IntegrationTab.allCases,
+                    label: { $0.rawValue },
+                    selection: $tab
+                )
+                Spacer()
+                if workbench.busy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    SubtleIconButton(icon: .refresh, label: "Reload") {
+                        reload()
+                    }
+                }
+                if tab == .mcp {
+                    BrianPrimaryButton(title: "Add server") {
+                        showsAddServer = true
+                    }
+                } else {
+                    BrianPrimaryButton(title: "Add skill") {
+                        showsAddSkill = true
+                    }
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(BrianTheme.border)
+                .frame(height: 1)
+
+            ScrollView {
+                Group {
+                    switch tab {
+                    case .mcp:
+                        McpSection(model: model, workbench: workbench)
+                    case .skills:
+                        SkillsSection(model: model, workbench: workbench, onAddSkill: { showsAddSkill = true })
+                    }
+                }
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !workbench.notice.isEmpty {
+                Rectangle()
+                    .fill(BrianTheme.border)
+                    .frame(height: 1)
+                Text(workbench.notice)
+                    .font(.caption)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 12)
+            }
+        }
+        .onAppear { reload() }
+        .sheet(isPresented: $showsAddServer) {
+            AddMcpServerSheet { command in
+                workbench.perform(
+                    command,
+                    executablePath: model.executablePath,
+                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                )
+            }
+        }
+        .sheet(isPresented: $showsAddSkill) {
+            AddSkillSheet { command in
+                workbench.perform(
+                    command,
+                    executablePath: model.executablePath,
+                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                )
+            }
+        }
+    }
+
+    private func reload() {
+        model.refreshSurface()
+        workbench.reload(executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
+    }
+}
+
+struct AgentSectionPage: View {
+    @ObservedObject var model: DesktopModel
+    @ObservedObject var workbench: AgentWorkbench
+    let section: AgentSection
+    @State private var showsAddNote = false
+    @State private var showsAddRoutine = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                Text(section.title)
+                    .font(NewSpiritFont.font(size: 26))
+                    .foregroundStyle(BrianTheme.ink)
+                Spacer()
+                if workbench.busy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    SubtleIconButton(icon: .refresh, label: "Reload") {
+                        reload()
+                    }
+                }
+                if section == .memory {
+                    BrianPrimaryButton(title: "New note") {
+                        showsAddNote = true
+                    }
+                } else if section == .routines {
+                    BrianSecondaryButton(title: "History") {
+                        workbench.capture(
+                            .routinesHistory(id: nil),
+                            executablePath: model.executablePath,
+                            workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                        )
+                    }
+                    BrianPrimaryButton(title: "New routine") {
+                        showsAddRoutine = true
+                    }
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(BrianTheme.border)
+                .frame(height: 1)
+
+            ScrollView {
+                sectionBody
+                    .frame(maxWidth: 680, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !workbench.notice.isEmpty {
+                Rectangle()
+                    .fill(BrianTheme.border)
+                    .frame(height: 1)
+                Text(workbench.notice)
+                    .font(.caption)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 12)
+            }
+        }
+        .onAppear { reload() }
+        .onChange(of: section) { _, _ in reload() }
+        .sheet(isPresented: $showsAddNote) {
+            AddMemoryNoteSheet { target, content in
+                workbench.perform(
+                    .memoryAdd(target: target, content: content),
+                    executablePath: model.executablePath,
+                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                )
+            }
+        }
+        .sheet(isPresented: $showsAddRoutine) {
+            AddRoutineSheet { text, when, every, task in
+                workbench.perform(
+                    .routinesAdd(text: text, when: when, every: every, task: task),
+                    executablePath: model.executablePath,
+                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sectionBody: some View {
+        switch section {
+        case .session:
+            SessionSection(model: model)
+        case .model:
+            ModelSection(model: model, workbench: workbench)
+        case .commands:
+            CommandsSection(model: model)
+        case .skills:
+            SkillsSection(model: model, workbench: workbench)
+        case .memory:
+            MemorySection(model: model, workbench: workbench)
+        case .routines:
+            RoutinesSection(model: model, workbench: workbench)
+        case .mcp:
+            McpSection(model: model, workbench: workbench)
+        case .signIn:
+            SignInSection(model: model, workbench: workbench)
+        }
+    }
+
+    private func reload() {
+        model.refreshSurface()
+        workbench.reload(executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
+    }
+}
+
 struct AgentPanel: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
@@ -303,43 +890,47 @@ private struct CommandsSection: View {
 private struct SkillsSection: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
-    @State private var source = ""
-    @State private var skillName = ""
-    @State private var skillDescription = ""
+    var onAddSkill: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Skills come from brian skill. Invoking one in chat is the slash command skill:name.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Invoke any installed skill in chat with /skill:name.")
+                .font(.system(size: 13))
+                .foregroundStyle(BrianTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
+
             if workbench.skills.isEmpty {
-                Text("No skills loaded.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(workbench.skills) { skill in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(skill.name)
-                    if !skill.description.isEmpty {
-                        Text(skill.description)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    BrianIcon(kind: .integrations, size: 24, strokeWidth: 1.4)
+                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
+                    Text("No skills installed")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text("Install a SKILL.md or scaffold a new skill to reuse workflows.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    if let onAddSkill {
+                        BrianSecondaryButton(title: "Add skill", icon: .plus, action: onAddSkill)
+                            .padding(.top, 4)
                     }
-                    HStack {
-                        Button("Show") { capture(.skillShow(name: skill.name)) }
-                        Button("Remove") { perform(.skillRemove(name: skill.name)) }
-                        Button("Use") { model.insertCommand("skill:\(skill.name)") }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(workbench.skills.enumerated()), id: \.element.id) { index, skill in
+                        SkillRow(
+                            skill: skill,
+                            onUse: { model.insertCommand("skill:\(skill.name)") },
+                            onShow: { capture(.skillShow(name: skill.name)) },
+                            onRemove: { perform(.skillRemove(name: skill.name)) }
+                        )
+                        if index < workbench.skills.count - 1 {
+                            Rectangle().fill(BrianTheme.border).frame(height: 1)
+                        }
                     }
                 }
             }
-            TextField("Path to SKILL.md or a directory", text: $source)
-                .textFieldStyle(.roundedBorder)
-            Button("Install skill") { perform(.skillAdd(source: source, force: false)) }
-            TextField("New skill name", text: $skillName)
-                .textFieldStyle(.roundedBorder)
-            TextField("Description", text: $skillDescription)
-                .textFieldStyle(.roundedBorder)
-            Button("Create skill") { perform(.skillNew(name: skillName, description: skillDescription)) }
         }
     }
 
@@ -352,64 +943,157 @@ private struct SkillsSection: View {
     }
 }
 
+private struct SkillRow: View {
+    let skill: BrianSkill
+    let onUse: () -> Void
+    let onShow: () -> Void
+    let onRemove: () -> Void
+    @State private var showsMenu = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(skill.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(BrianTheme.ink)
+                if !skill.description.isEmpty {
+                    Text(skill.description)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .lineLimit(2)
+                }
+            }
+            Spacer()
+            BrianSecondaryButton(title: "Use", action: onUse)
+            Button {
+                showsMenu.toggle()
+            } label: {
+                BrianIcon(kind: .ellipsis, size: 15, strokeWidth: 1.7)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button {
+                        showsMenu = false
+                        onShow()
+                    } label: {
+                        Text("Inspect")
+                            .font(.system(size: 13))
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().padding(.vertical, 2)
+
+                    Button {
+                        showsMenu = false
+                        onRemove()
+                    } label: {
+                        Text("Remove")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(6)
+                .frame(width: 130)
+            }
+        }
+        .padding(.vertical, 14)
+    }
+}
+
 private struct MemorySection: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
     @State private var query = ""
-    @State private var target = ""
-    @State private var content = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 8) {
+                BrianField(placeholder: "Search memory vault…", text: $query)
+                    .onSubmit { runSearch() }
+                BrianSecondaryButton(title: "Search", disabled: workbench.busy) {
+                    runSearch()
+                }
+            }
+
             if let status = workbench.status {
                 Text("\(status.memoryNotes) notes in the vault")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(BrianTheme.secondaryInk)
             }
-            TextField("Search", text: $query)
-                .textFieldStyle(.roundedBorder)
-            Button("Search") {
-                workbench.searchMemory(
-                    text: query,
-                    executablePath: model.executablePath,
-                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
-                )
+
+            if !workbench.searchResults.isEmpty {
+                noteList(workbench.searchResults, title: "Matches")
             }
-            .disabled(workbench.busy)
-            notes(workbench.searchResults, title: "Search")
-            notes(workbench.notes, title: "Notes")
-            TextField("Folder/Name", text: $target)
-                .textFieldStyle(.roundedBorder)
-            TextField("Note", text: $content, axis: .vertical)
-                .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
-            Button("Add note") {
-                workbench.perform(
-                    .memoryAdd(target: target, content: content),
-                    executablePath: model.executablePath,
-                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
-                )
+
+            if !workbench.notes.isEmpty {
+                noteList(workbench.notes, title: "Notes")
+            } else if workbench.searchResults.isEmpty {
+                VStack(spacing: 8) {
+                    BrianIcon(kind: .memory, size: 24, strokeWidth: 1.4)
+                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
+                    Text("No memory notes yet")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text("Notes you add or Brian remembers will appear here.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
             }
-            .disabled(workbench.busy)
         }
     }
 
-    private func notes(_ items: [MemoryNoteSummary], title: String) -> some View {
+    private func runSearch() {
+        workbench.searchMemory(
+            text: query,
+            executablePath: model.executablePath,
+            workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+        )
+    }
+
+    private func noteList(_ items: [MemoryNoteSummary], title: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !items.isEmpty {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(items) { note in
-                Button(note.relativePath) {
-                    workbench.capture(
-                        .memoryShow(note: note.relativePath),
-                        executablePath: model.executablePath,
-                        workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
-                    )
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(BrianTheme.secondaryInk)
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, note in
+                    Button {
+                        workbench.capture(
+                            .memoryShow(note: note.relativePath),
+                            executablePath: model.executablePath,
+                            workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                        )
+                    } label: {
+                        HStack {
+                            Text(note.relativePath)
+                                .font(.system(size: 13))
+                                .foregroundStyle(BrianTheme.ink)
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < items.count - 1 {
+                        Rectangle().fill(BrianTheme.border).frame(height: 1)
+                    }
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -418,130 +1102,569 @@ private struct MemorySection: View {
 private struct RoutinesSection: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Scheduled reminders and recurring prompts run in the background daemon.")
+                .font(.system(size: 13))
+                .foregroundStyle(BrianTheme.secondaryInk)
+
+            if workbench.routines.isEmpty {
+                VStack(spacing: 8) {
+                    BrianIcon(kind: .routines, size: 24, strokeWidth: 1.4)
+                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
+                    Text("No routines scheduled")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text("Create a routine to have Brian check in or run a prompt on a schedule.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(workbench.routines.enumerated()), id: \.element.id) { index, routine in
+                        RoutineRow(
+                            routine: routine,
+                            onRun: { perform(.routinesRun(id: routine.id)) },
+                            onTogglePause: {
+                                perform(routine.enabled ? .routinesPause(id: routine.id) : .routinesResume(id: routine.id))
+                            },
+                            onRemove: { perform(.routinesRemove(id: routine.id)) }
+                        )
+                        if index < workbench.routines.count - 1 {
+                            Rectangle().fill(BrianTheme.border).frame(height: 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func perform(_ command: BrianCliCommand) {
+        workbench.perform(command, executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
+    }
+}
+
+private struct RoutineRow: View {
+    let routine: RoutineSummary
+    let onRun: () -> Void
+    let onTogglePause: () -> Void
+    let onRemove: () -> Void
+    @State private var showsMenu = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(routine.payload)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(routine.enabled ? BrianTheme.ink : BrianTheme.secondaryInk)
+                    .lineLimit(2)
+                Text("\(routine.type) · \(routine.when)\(routine.enabled ? "" : " · paused")")
+                    .font(.system(size: 12))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+            }
+            Spacer()
+            BrianSecondaryButton(title: "Run", action: onRun)
+            Button {
+                showsMenu.toggle()
+            } label: {
+                BrianIcon(kind: .ellipsis, size: 15, strokeWidth: 1.7)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button {
+                        showsMenu = false
+                        onTogglePause()
+                    } label: {
+                        Text(routine.enabled ? "Pause" : "Resume")
+                            .font(.system(size: 13))
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().padding(.vertical, 2)
+
+                    Button {
+                        showsMenu = false
+                        onRemove()
+                    } label: {
+                        Text("Remove")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(6)
+                .frame(width: 130)
+            }
+        }
+        .padding(.vertical, 14)
+    }
+}
+
+private struct McpPreset: Identifiable {
+    let id: String
+    let name: String
+    let tagline: String
+    let url: String
+    let monogram: String
+
+    static let popular: [McpPreset] = [
+        McpPreset(id: "granola", name: "Granola", tagline: "Meeting notes & transcripts", url: "https://mcp.granola.ai/mcp", monogram: "Gr"),
+        McpPreset(id: "linear", name: "Linear", tagline: "Issues, cycles & roadmaps", url: "https://mcp.linear.app/mcp", monogram: "Li"),
+        McpPreset(id: "github", name: "GitHub", tagline: "Repos, PRs & code search", url: "https://api.githubcopilot.com/mcp/", monogram: "GH"),
+        McpPreset(id: "notion", name: "Notion", tagline: "Pages, docs & databases", url: "https://mcp.notion.com/mcp", monogram: "N"),
+        McpPreset(id: "figma", name: "Figma", tagline: "Design files & components", url: "https://mcp.figma.com/mcp", monogram: "Fg"),
+        McpPreset(id: "sentry", name: "Sentry", tagline: "Errors & performance traces", url: "https://mcp.sentry.dev/mcp", monogram: "Se"),
+    ]
+}
+
+private struct McpSection: View {
+    @ObservedObject var model: DesktopModel
+    @ObservedObject var workbench: AgentWorkbench
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if let note = workbench.mcp.note, !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+            }
+            ForEach(workbench.mcp.errors, id: \.self) { error in
+                Text(error)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.red)
+            }
+
+            if !workbench.mcp.servers.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connected")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    VStack(spacing: 0) {
+                        ForEach(Array(workbench.mcp.servers.enumerated()), id: \.element.id) { index, server in
+                            McpServerRow(
+                                server: server,
+                                onSignIn: { perform(.mcpLogin(name: server.name)) },
+                                onSignOut: { perform(.mcpLogout(name: server.name)) },
+                                onRemove: { perform(.mcpRemove(name: server.name)) }
+                            )
+                            if index < workbench.mcp.servers.count - 1 {
+                                Rectangle().fill(BrianTheme.border).frame(height: 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Popular")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(McpPreset.popular) { preset in
+                        let installed = isInstalled(preset)
+                        HStack(spacing: 10) {
+                            Text(preset.monogram)
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(BrianTheme.ink)
+                                .frame(width: 30, height: 30)
+                                .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                                )
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(preset.name)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(BrianTheme.ink)
+                                Text(preset.tagline)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if installed {
+                                Text("Added")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(BrianTheme.surface, in: Capsule())
+                            } else {
+                                BrianSecondaryButton(title: "Connect", disabled: workbench.busy) {
+                                    perform(.mcpAddURL(name: preset.id, url: preset.url))
+                                }
+                            }
+                        }
+                        .padding(11)
+                        .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 1)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func isInstalled(_ preset: McpPreset) -> Bool {
+        workbench.mcp.servers.contains { $0.name.lowercased() == preset.id.lowercased() }
+    }
+
+    private func perform(_ command: BrianCliCommand) {
+        workbench.perform(command, executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
+    }
+}
+
+private struct McpServerRow: View {
+    let server: McpServerSummary
+    let onSignIn: () -> Void
+    let onSignOut: () -> Void
+    let onRemove: () -> Void
+    @State private var showsMenu = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(server.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text(server.state)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(BrianTheme.surface, in: Capsule())
+                }
+                Text(server.transport)
+                    .font(.system(size: 12))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .lineLimit(1)
+                if let error = server.error, !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                }
+            }
+            Spacer()
+            BrianSecondaryButton(title: "Sign in", action: onSignIn)
+            Button {
+                showsMenu.toggle()
+            } label: {
+                BrianIcon(kind: .ellipsis, size: 15, strokeWidth: 1.7)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button {
+                        showsMenu = false
+                        onSignOut()
+                    } label: {
+                        Text("Sign out")
+                            .font(.system(size: 13))
+                            .foregroundStyle(BrianTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().padding(.vertical, 2)
+
+                    Button {
+                        showsMenu = false
+                        onRemove()
+                    } label: {
+                        Text("Remove")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(6)
+                .frame(width: 130)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+}
+
+private struct AddMcpServerSheet: View {
+    let onAdd: (BrianCliCommand) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    enum TransportMode: String, CaseIterable, Identifiable {
+        case http = "HTTP URL"
+        case command = "Command"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: TransportMode = .http
+    @State private var name = ""
+    @State private var endpoint = ""
+
+    private var canSubmit: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Add MCP server")
+                    .font(NewSpiritFont.font(size: 22))
+                    .foregroundStyle(BrianTheme.ink)
+                Spacer()
+                BrianSegmentedControl(options: TransportMode.allCases, label: { $0.rawValue }, selection: $mode)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "e.g. linear, internal-docs", text: $name)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(mode == .http ? "Server URL" : "Command")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(
+                    placeholder: mode == .http ? "https://mcp.example.com/mcp" : "npx -y @modelcontextprotocol/server",
+                    text: $endpoint
+                )
+            }
+
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(title: "Add server", disabled: !canSubmit) {
+                    if mode == .http {
+                        onAdd(.mcpAddURL(name: name, url: endpoint))
+                    } else {
+                        let tokens = endpoint.split(whereSeparator: \.isWhitespace).map(String.init)
+                        onAdd(.mcpAddCommand(name: name, command: tokens))
+                    }
+                    dismiss()
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(BrianTheme.canvas)
+    }
+}
+
+private struct AddSkillSheet: View {
+    let onSubmit: (BrianCliCommand) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    enum SkillMode: String, CaseIterable, Identifiable {
+        case create = "Create"
+        case install = "Install"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: SkillMode = .create
+    @State private var name = ""
+    @State private var description = ""
+    @State private var source = ""
+
+    private var canSubmit: Bool {
+        mode == .create
+            ? !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            : !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Add skill")
+                    .font(NewSpiritFont.font(size: 22))
+                    .foregroundStyle(BrianTheme.ink)
+                Spacer()
+                BrianSegmentedControl(options: SkillMode.allCases, label: { $0.rawValue }, selection: $mode)
+            }
+
+            if mode == .create {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Name")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    BrianField(placeholder: "e.g. release-notes", text: $name)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Description")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    BrianField(placeholder: "What this skill does", text: $description)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Path")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    BrianField(placeholder: "Path to SKILL.md or directory", text: $source)
+                }
+            }
+
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(title: mode == .create ? "Create skill" : "Install skill", disabled: !canSubmit) {
+                    if mode == .create {
+                        onSubmit(.skillNew(name: name, description: description))
+                    } else {
+                        onSubmit(.skillAdd(source: source, force: false))
+                    }
+                    dismiss()
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(BrianTheme.canvas)
+    }
+}
+
+private struct AddMemoryNoteSheet: View {
+    let onCreate: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var target = ""
+    @State private var content = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New memory note")
+                .font(NewSpiritFont.font(size: 22))
+                .foregroundStyle(BrianTheme.ink)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Path")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "Folder/Name", text: $target)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Content")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "Write a note…", text: $content, axis: .vertical, lineLimit: 4...8)
+            }
+
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(
+                    title: "Save note",
+                    disabled: target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
+                    onCreate(target, content)
+                    dismiss()
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(BrianTheme.canvas)
+    }
+}
+
+private struct AddRoutineSheet: View {
+    let onCreate: (String, String, String?, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var when = ""
     @State private var every = ""
     @State private var task = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("The routines daemon is not started from this window. It would run until the process is killed.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if workbench.routines.isEmpty {
-                Text("No routines.")
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New routine")
+                .font(NewSpiritFont.font(size: 22))
+                .foregroundStyle(BrianTheme.ink)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Reminder or prompt")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                BrianField(placeholder: "What should Brian do or remind you about?", text: $text)
             }
-            ForEach(workbench.routines) { routine in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(routine.payload)
-                        .lineLimit(2)
-                    Text("\(routine.id) · \(routine.type) · \(routine.when)\(routine.enabled ? "" : " · paused")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Button(routine.enabled ? "Pause" : "Resume") {
-                            perform(routine.enabled ? .routinesPause(id: routine.id) : .routinesResume(id: routine.id))
-                        }
-                        Button("Remove") { perform(.routinesRemove(id: routine.id)) }
-                        Button("Run") { perform(.routinesRun(id: routine.id)) }
-                    }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("When")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    BrianField(placeholder: "30m or tomorrow 9am", text: $when)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Repeat")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    BrianField(placeholder: "Optional (e.g. daily)", text: $every)
                 }
             }
-            Button("History") { capture(.routinesHistory(id: nil)) }
-            TextField("Text", text: $text)
-                .textFieldStyle(.roundedBorder)
-            TextField("When, such as 30m or tomorrow 9am", text: $when)
-                .textFieldStyle(.roundedBorder)
-            TextField("Repeat, optional", text: $every)
-                .textFieldStyle(.roundedBorder)
-            Toggle("Run the text as a prompt", isOn: $task)
-            Button("Add routine") {
-                perform(.routinesAdd(text: text, when: when, every: every.isEmpty ? nil : every, task: task))
-            }
-            .disabled(workbench.busy)
-        }
-    }
 
-    private func perform(_ command: BrianCliCommand) {
-        workbench.perform(command, executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
-    }
+            Toggle("Run as an agent prompt", isOn: $task)
+                .font(.system(size: 12.5))
+                .foregroundStyle(BrianTheme.ink)
 
-    private func capture(_ command: BrianCliCommand) {
-        workbench.capture(command, executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
-    }
-}
-
-private struct McpSection: View {
-    @ObservedObject var model: DesktopModel
-    @ObservedObject var workbench: AgentWorkbench
-    @State private var name = ""
-    @State private var command = ""
-    @State private var url = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("brian mcp list connects to each server. Login opens the system browser and waits.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let note = workbench.mcp.note, !note.isEmpty {
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(workbench.mcp.errors, id: \.self) { error in
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            if workbench.mcp.servers.isEmpty {
-                Text("No MCP servers configured.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(workbench.mcp.servers) { server in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(server.name) · \(server.state)")
-                    Text(server.transport)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    if !server.tools.isEmpty {
-                        Text(server.tools.joined(separator: ", "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    if let error = server.error, !error.isEmpty {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .lineLimit(3)
-                    }
-                    HStack {
-                        Button("Sign in") { perform(.mcpLogin(name: server.name)) }
-                        Button("Sign out") { perform(.mcpLogout(name: server.name)) }
-                        Button("Remove") { perform(.mcpRemove(name: server.name)) }
-                    }
+            HStack {
+                Spacer()
+                BrianSecondaryButton(title: "Cancel") { dismiss() }
+                BrianPrimaryButton(
+                    title: "Create routine",
+                    disabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || when.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
+                    onCreate(text, when, every.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : every, task)
+                    dismiss()
                 }
             }
-            TextField("Server name", text: $name)
-                .textFieldStyle(.roundedBorder)
-            TextField("Command, such as npx -y server", text: $command)
-                .textFieldStyle(.roundedBorder)
-            Button("Add command") {
-                let tokens = command.split(whereSeparator: \.isWhitespace).map(String.init)
-                perform(.mcpAddCommand(name: name, command: tokens))
-            }
-            TextField("HTTP URL", text: $url)
-                .textFieldStyle(.roundedBorder)
-            Button("Add URL") { perform(.mcpAddURL(name: name, url: url)) }
+            .padding(.top, 4)
         }
-    }
-
-    private func perform(_ command: BrianCliCommand) {
-        workbench.perform(command, executablePath: model.executablePath, workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath))
+        .padding(22)
+        .frame(width: 440)
+        .background(BrianTheme.canvas)
     }
 }
 

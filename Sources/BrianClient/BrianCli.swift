@@ -222,6 +222,15 @@ public enum BrianCliCommand: Equatable, Sendable {
     case modelSet(provider: String, modelID: String)
     case authCheck(provider: String)
     case connectBeeper(token: String, url: String?)
+    case setup(
+        name: String,
+        nickname: String?,
+        email: String?,
+        occupation: String?,
+        about: String?,
+        voice: String?,
+        wake: Bool
+    )
 }
 
 public enum BrianCli {
@@ -321,7 +330,57 @@ public enum BrianCli {
                 arguments += ["--url", url]
             }
             return arguments
+        case .setup(let name, let nickname, let email, let occupation, let about, let voice, let wake):
+            var arguments = [
+                "setup", "--yes",
+                "--name", try required(name, label: "your name"),
+            ]
+            if let nickname = nonEmpty(nickname) {
+                arguments += ["--nickname", nickname]
+            }
+            if let email = nonEmpty(email) {
+                arguments += ["--email", email]
+            }
+            if let occupation = nonEmpty(occupation) {
+                arguments += ["--occupation", occupation]
+            }
+            if let about = nonEmpty(about) {
+                arguments += ["--about", about]
+            }
+            if let voice = nonEmpty(voice) {
+                arguments += ["--voice", voice]
+            }
+            arguments.append(wake ? "--wake" : "--no-wake")
+            return arguments
         }
+    }
+
+    public static func memoryDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        if let raw = environment["BRIAN_MEMORY_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            if raw == "~" {
+                return homeDirectory
+            }
+            if raw.hasPrefix("~/") {
+                return homeDirectory.appendingPathComponent(String(raw.dropFirst(2)), isDirectory: true)
+            }
+            return URL(fileURLWithPath: raw, isDirectory: true)
+        }
+        return homeDirectory
+            .appendingPathComponent(".brian", isDirectory: true)
+            .appendingPathComponent("memory", isDirectory: true)
+    }
+
+    public static func isSetUp(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        let userNote = memoryDirectory(environment: environment, homeDirectory: homeDirectory)
+            .appendingPathComponent("Agent", isDirectory: true)
+            .appendingPathComponent("User.md", isDirectory: false)
+        return FileManager.default.fileExists(atPath: userNote.path)
     }
 
     public static func status(from stdout: String) -> BrianStatus? {
