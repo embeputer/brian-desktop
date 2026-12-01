@@ -418,11 +418,10 @@ final class DesktopModel: ObservableObject {
     func setNightlyDreamEnabled(_ enabled: Bool) {
         home.nightlyDreamEnabled = enabled
         guard settings?.mode != .remote, !executablePath.isEmpty else { return }
-        let prefix = "Nightly dream:"
-        let existing = workbench.routines.filter { $0.payload.hasPrefix(prefix) }
+        let routinePrompt = "Nightly dream: review recent conversations and memory, distill durable facts into ~/.brian/memory, and write a concise morning briefing."
+        let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
         if enabled {
             guard existing.isEmpty else { return }
-            let routinePrompt = "\(prefix) review recent conversations and memory, distill durable facts into ~/.brian/memory, and write a concise morning briefing."
             workbench.perform(
                 .routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true),
                 executablePath: executablePath,
