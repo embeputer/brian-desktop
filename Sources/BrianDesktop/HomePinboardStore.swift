@@ -130,26 +130,30 @@ final class HomePinboardStore: ObservableObject {
         let clean = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let entry = DreamEntry(date: date, summary: clean, distilledCount: distilledCount)
-        dreams.insert(entry, at: 0)
+        dreams.append(entry)
+        dreams.sort { $0.date > $1.date }
         if dreams.count > 14 {
             dreams = Array(dreams.prefix(14))
         }
         persistDreams()
 
-        // Replace any previous briefing pin or insert a fresh Morning Briefing pin
-        pins.removeAll { $0.kind == .briefing }
-        pins.insert(
-            HomePin(
-                kind: .briefing,
-                title: "Dream recap",
-                body: clean,
-                actionPrompt: "Walk me through what you consolidated in your last dream and what I should focus on today.",
-                pinned: true,
-                createdAt: date
-            ),
-            at: 0
-        )
-        persistPins()
+        // Only replace the briefing pin when this dream is at least as recent as the current briefing
+        let currentBriefingDate = pins.first(where: { $0.kind == .briefing })?.createdAt
+        if currentBriefingDate == nil || date >= currentBriefingDate! {
+            pins.removeAll { $0.kind == .briefing }
+            pins.insert(
+                HomePin(
+                    kind: .briefing,
+                    title: "Dream recap",
+                    body: clean,
+                    actionPrompt: "Walk me through what you consolidated in your last dream and what I should focus on today.",
+                    pinned: true,
+                    createdAt: date
+                ),
+                at: 0
+            )
+            persistPins()
+        }
     }
 
     @discardableResult
