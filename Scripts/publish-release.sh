@@ -116,7 +116,12 @@ else
 fi
 
 if [[ "$event" == "workflow_dispatch" ]]; then
-	if existing_sha="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null)" && [[ "$existing_sha" =~ ^[0-9a-f]{40}$ ]]; then
+	if tag_resp="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>&1)"; then
+		if [[ ! "$tag_resp" =~ ^[0-9a-f]{40}$ ]]; then
+			echo "Unexpected tag ref response for ${tag}: ${tag_resp}" >&2
+			exit 1
+		fi
+		existing_sha="$tag_resp"
 		# Dereference annotated tags to their commit SHA if needed.
 		if ! commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null)" || [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
 			commit_sha="$existing_sha"
@@ -125,6 +130,9 @@ if [[ "$event" == "workflow_dispatch" ]]; then
 			echo "Tag ${tag} already points to ${commit_sha}, not ${GITHUB_SHA:-unset}. Choose a new release_tag." >&2
 			exit 1
 		fi
+	elif [[ "$tag_resp" != *"404"* && "$tag_resp" != *"Not Found"* ]]; then
+		echo "Could not verify tag ${tag}: ${tag_resp}" >&2
+		exit 1
 	fi
 fi
 
