@@ -36,7 +36,7 @@ elif [[ "$event" == "workflow_dispatch" ]]; then
 	if [[ -n "${BRIAN_RELEASE_TAG:-}" ]]; then
 		tag="$BRIAN_RELEASE_TAG"
 	else
-		version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+		version="$(python3 -c 'import plistlib, sys; print(plistlib.loads(open(sys.argv[1], "rb").read()).get("CFBundleShortVersionString", ""))' "$plist")"
 		tag="v${version}"
 	fi
 	if [[ "$tag" != v* ]]; then
