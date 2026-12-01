@@ -418,22 +418,24 @@ class PublishReleaseTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_pull_requests_and_main_build_an_artifact_and_only_a_tag_publishes(self) -> None:
+    def test_pull_requests_and_every_commit_build_artifacts_and_only_a_tag_publishes(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("pull_request:", text)
-        self.assertIn("- main", text)
+        self.assertIn('- "**"', text)
         self.assertIn('- "v*"', text)
         self.assertIn("runs-on: macos-latest", text)
+        self.assertIn("swift test", text)
         self.assertIn("./Scripts/package-dmg.sh", text)
         self.assertIn("actions/upload-artifact@v7", text)
         self.assertIn("name: Brian.dmg", text)
+        self.assertIn("name: Brian.app.zip", text)
         self.assertIn("if-no-files-found: error", text)
         self.assertEqual(text.count("startsWith(github.ref, 'refs/tags/v')"), 1)
         self.assertEqual(text.count("./Scripts/publish-release.sh"), 1)
         self.assertEqual(text.count("secrets.BRIAN_UPDATE_SIGNING_KEY"), 1)
         self.assertLess(text.index("Publish the GitHub release"), text.index("secrets.BRIAN_UPDATE_SIGNING_KEY"))
-        self.assertLess(text.index("./Scripts/package-dmg.sh"), text.index("Upload the disk image"))
-        self.assertLess(text.index("Upload the disk image"), text.index("Publish the GitHub release"))
+        self.assertLess(text.index("./Scripts/package-dmg.sh"), text.index("Upload Brian.dmg"))
+        self.assertLess(text.index("Upload Brian.dmg"), text.index("Publish the GitHub release"))
         self.assertLess(
             text.index("startsWith(github.ref, 'refs/tags/v')"),
             text.index("./Scripts/publish-release.sh"),

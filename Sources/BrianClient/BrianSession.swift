@@ -67,17 +67,32 @@ public final class BrianSession {
         set { lock.sync { reducer.surfacesDialogs = newValue } }
     }
 
-    public func sendPrompt(_ text: String, images: [PromptImage] = []) throws {
+    public enum StreamingBehavior: String, Sendable {
+        case steer
+        case followUp
+    }
+
+    public func sendPrompt(
+        _ text: String,
+        images: [PromptImage] = [],
+        streamingBehavior: StreamingBehavior? = nil
+    ) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return }
-        let running = lock.sync { started && !stopped }
+        let (running, isStreaming) = lock.sync { (started && !stopped, reducer.snapshot.phase == .streaming) }
         guard running else {
             throw BrianClientError(message: "Not connected to brian.")
         }
-        mutate { $0.noteOutgoingPrompt(trimmed) }
+        let resolvedBehavior = streamingBehavior ?? (isStreaming ? .steer : nil)
+        if isStreaming {
+            mutate { $0.noteQueuedPrompt(trimmed) }
+        } else {
+            mutate { $0.noteOutgoingPrompt(trimmed) }
+        }
         do {
             var fields: [String: Any] = ["message": trimmed]
             if !images.isEmpty { fields["images"] = images.map(\.wireObject) }
+            if let resolvedBehavior { fields["streamingBehavior"] = resolvedBehavior.rawValue }
             try write(type: "prompt", fields: fields)
         } catch {
             mutate { $0.noteSendFailure(error.localizedDescription) }
@@ -112,6 +127,11 @@ public final class BrianSession {
         try write(type: "get_available_models", fields: [:])
         try write(type: "get_available_thinking_levels", fields: [:])
         try write(type: "get_fork_messages", fields: [:])
+    }
+
+    public func loadMessages() throws {
+        try requireRunning()
+        try write(type: "get_messages", fields: [:])
     }
 
     public func setModel(provider: String, modelID: String) throws {
@@ -149,6 +169,7 @@ public final class BrianSession {
         try requireRunning()
         try write(type: "switch_session", fields: ["sessionPath": sessionPath])
         try reloadSessionRecords()
+        try write(type: "get_fork_messages", fields: [:])
     }
 
     public func setSessionName(_ name: String) throws {

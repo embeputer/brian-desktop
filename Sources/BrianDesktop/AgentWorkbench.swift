@@ -9,6 +9,7 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var notes: [MemoryNoteSummary] = []
     @Published private(set) var folders: [MemoryFolder] = []
     @Published private(set) var routines: [RoutineSummary] = []
+    @Published private(set) var routineRuns: [RoutineRunSummary] = []
     @Published private(set) var mcp = McpCatalog(servers: [], errors: [], note: nil)
     @Published private(set) var defaultModel: String?
     @Published private(set) var providers: [ProviderAuth] = []
@@ -16,12 +17,70 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var notice = ""
     @Published private(set) var busy = false
 
+    var onCatalogLoaded: ((BrianCatalog) -> Void)?
+    var onSkillsChanged: (() -> Void)?
+
     func reload(executablePath: String, workingDirectory: URL) {
         run(nil, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
     }
 
     func perform(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
         run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
+    }
+
+    func installStarterSkill(
+        id: String,
+        title: String,
+        description: String,
+        instructions: String,
+        executablePath: String,
+        workingDirectory: URL
+    ) {
+        let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else {
+            notice = "Brian is not running on this Mac."
+            return
+        }
+        guard !busy else { return }
+        busy = true
+        let environment = ProcessInfo.processInfo.environment
+        DispatchQueue.global(qos: .userInitiated).async {
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
+            var commandNotice: String?
+            do {
+                let output = try client.run(.skillNew(name: id, description: description))
+                commandNotice = Self.describe(output)
+            } catch {
+                commandNotice = error.localizedDescription
+            }
+            var catalog = client.loadCatalog()
+            if let skill = catalog.skills.first(where: { $0.name.lowercased() == id.lowercased() }),
+               !skill.filePath.isEmpty
+            {
+                let escapedDescription = description
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                let markdown = """
+                ---
+                name: \(id)
+                description: "\(escapedDescription)"
+                ---
+
+                # \(title)
+
+                \(instructions)
+                """
+                do {
+                    try markdown.write(to: URL(fileURLWithPath: skill.filePath), atomically: true, encoding: .utf8)
+                    catalog = client.loadCatalog()
+                } catch {
+                    commandNotice = error.localizedDescription
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.apply(catalog: catalog, commandNotice: commandNotice, skillsChanged: true)
+            }
+        }
     }
 
     func capture(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
@@ -75,6 +134,13 @@ final class AgentWorkbench: ObservableObject {
         guard !busy else { return }
         busy = true
         let environment = ProcessInfo.processInfo.environment
+        let mutatesSkills: Bool
+        switch command {
+        case .skillNew, .skillAdd, .skillRemove:
+            mutatesSkills = true
+        default:
+            mutatesSkills = false
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
             var commandNotice: String?
@@ -87,12 +153,12 @@ final class AgentWorkbench: ObservableObject {
             }
             let catalog = reloadAfter ? client.loadCatalog() : nil
             DispatchQueue.main.async { [weak self] in
-                self?.apply(catalog: catalog, commandNotice: commandNotice)
+                self?.apply(catalog: catalog, commandNotice: commandNotice, skillsChanged: mutatesSkills)
             }
         }
     }
 
-    private func apply(catalog: BrianCatalog?, commandNotice: String?) {
+    private func apply(catalog: BrianCatalog?, commandNotice: String?, skillsChanged: Bool = false) {
         busy = false
         if let catalog {
             status = catalog.status
@@ -100,9 +166,14 @@ final class AgentWorkbench: ObservableObject {
             notes = catalog.notes
             folders = catalog.folders
             routines = catalog.routines
+            routineRuns = catalog.routineRuns
             mcp = catalog.mcp
             defaultModel = catalog.defaultModel
             providers = catalog.providers
+            onCatalogLoaded?(catalog)
+        }
+        if skillsChanged {
+            onSkillsChanged?()
         }
         var lines: [String] = []
         if let commandNotice, !commandNotice.isEmpty {

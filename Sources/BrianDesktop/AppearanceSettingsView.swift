@@ -123,7 +123,9 @@ enum WindowBackdrop {
             return
         }
         window.alphaValue = 1
-        window.titlebarAppearsTransparent = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.styleMask.insert(.fullSizeContentView)
 
         let blurView = coordinator.blurView ?? BackdropBlurView(frame: content.bounds)
         coordinator.blurView = blurView

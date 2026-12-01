@@ -46,6 +46,51 @@ final class FeatureParityTests: XCTestCase {
         XCTAssertThrowsError(try BrianCli.arguments(for: .memoryAdd(target: "just-a-name", content: "x")))
     }
 
+    func testSetupArgumentsAndDetection() throws {
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .setup(
+                name: "Alex Rivera",
+                nickname: "Alex",
+                email: "alex@example.com",
+                occupation: "Engineer",
+                about: "Builds macOS apps",
+                voice: "Concise and direct",
+                wake: true
+            )),
+            [
+                "setup", "--yes",
+                "--name", "Alex Rivera",
+                "--nickname", "Alex",
+                "--email", "alex@example.com",
+                "--occupation", "Engineer",
+                "--about", "Builds macOS apps",
+                "--voice", "Concise and direct",
+                "--wake",
+            ]
+        )
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .setup(
+                name: "Alex",
+                nickname: nil,
+                email: "",
+                occupation: nil,
+                about: nil,
+                voice: nil,
+                wake: false
+            )),
+            ["setup", "--yes", "--name", "Alex", "--no-wake"]
+        )
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("brian-setup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        XCTAssertFalse(BrianCli.isSetUp(environment: [:], homeDirectory: tmp))
+
+        let agentDir = tmp.appendingPathComponent(".brian/memory/Agent", isDirectory: true)
+        try FileManager.default.createDirectory(at: agentDir, withIntermediateDirectories: true)
+        try Data("My user is [[Alex]].\n".utf8).write(to: agentDir.appendingPathComponent("User.md"))
+        XCTAssertTrue(BrianCli.isSetUp(environment: [:], homeDirectory: tmp))
+    }
+
     func testParsersReadDocumentedJson() {
         let status = BrianCli.status(from: """
         {"version":"1.2.3","memoryNotes":4,"sessions":2,"skills":3,"defaultProvider":null,"defaultModel":"grok","background":"stopped"}
@@ -231,6 +276,33 @@ final class FeatureParityTests: XCTestCase {
         XCTAssertEqual(transport.request?.url?.path, "/v1/status")
         XCTAssertEqual(transport.request?.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
         XCTAssertEqual(session.snapshot.phase, .idle)
+    }
+
+    func testRoutineRunsHistoryJson() throws {
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .routinesHistoryJson(id: nil)),
+            ["routines", "history", "--json"]
+        )
+        XCTAssertEqual(
+            try BrianCli.arguments(for: .routinesHistoryJson(id: "r1")),
+            ["routines", "history", "r1", "--json"]
+        )
+        let runs = try XCTUnwrap(BrianCli.routineRuns(from: """
+        [
+          {
+            "routineId": "r1",
+            "startedAt": 1700000000000,
+            "finishedAt": 1700000005000,
+            "status": "succeeded",
+            "output": "- Distilled 2 facts\\n- Morning briefing ready"
+          }
+        ]
+        """))
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs[0].routineId, "r1")
+        XCTAssertEqual(runs[0].status, "succeeded")
+        XCTAssertEqual(runs[0].output, "- Distilled 2 facts\n- Morning briefing ready")
+        XCTAssertEqual(runs[0].id, "r1-1700000000000")
     }
 
     private func line(_ json: String) -> Data {

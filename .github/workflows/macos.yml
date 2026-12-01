@@ -1,6 +1,6 @@
-# Pull requests and pushes to main build Brian.dmg and upload it as an artifact.
-# A v* tag push runs the same build, then publishes a GitHub Release for that tag
-# with Brian.dmg and a one-item appcast.json. The disk image is not committed.
+# Every push (any branch or v* tag) and pull request runs tests, builds Brian.app
+# and Brian.dmg, and uploads both as workflow artifacts. A v* tag push also
+# publishes a GitHub Release with Brian.dmg and appcast.json.
 
 name: macOS
 
@@ -8,7 +8,7 @@ on:
   pull_request:
   push:
     branches:
-      - main
+      - "**"
     tags:
       - "v*"
 
@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: macos-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   appcast:
@@ -31,7 +31,7 @@ jobs:
         run: python3 Tests/write_appcast_test.py
 
   dmg:
-    name: Build Brian.dmg
+    name: Test & build Brian.app / Brian.dmg
     needs: appcast
     runs-on: macos-latest
     timeout-minutes: 45
@@ -41,14 +41,27 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      - name: Build the disk image
-        run: ./Scripts/package-dmg.sh
+      - name: Run Swift tests
+        run: swift test
 
-      - name: Upload the disk image
+      - name: Build Brian.app and Brian.dmg
+        run: |
+          ./Scripts/package-dmg.sh
+          ditto -c -k --sequesterRsrc --keepParent Brian.app Brian.app.zip
+
+      - name: Upload Brian.dmg
         uses: actions/upload-artifact@v7
         with:
           name: Brian.dmg
           path: Brian.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload Brian.app.zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: Brian.app.zip
+          path: Brian.app.zip
           if-no-files-found: error
           compression-level: 0
 

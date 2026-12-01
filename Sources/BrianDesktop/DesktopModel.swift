@@ -9,29 +9,61 @@ final class DesktopModel: ObservableObject {
     @Published private(set) var welcomeSeen: Bool
     @Published private(set) var isBusy = false
     @Published var isChoosingConnection = false
+    @Published var needsConversationalSetup = false
     @Published var setupError: String?
     @Published var prompt = ""
     @Published var executablePath = ""
     @Published var remoteAddress = ""
     @Published var remoteToken = ""
+    @Published private(set) var projects: [BrianProject] = []
+    @Published private(set) var activeProjectID: UUID?
 
     let workbench = AgentWorkbench()
+    let goals = GoalsStore()
+    let home = HomePinboardStore()
 
     private let store: ConnectionSettingsStore
-    private let workingDirectory: URL
+    private let projectsStore: ProjectsStore
+    private var dismissedConversationalSetup = false
+    private let homeDirectory: URL
+    private var workingDirectory: URL
+    private var homeSessionFile: String?
+    private var pendingSessionFileToOpen: String?
+    private var dreamStartMessageCount: Int?
     private var rpc: BrianSession?
     private var serve: ServeSession?
 
-    init(store: ConnectionSettingsStore = ConnectionSettingsStore()) {
+    init(
+        store: ConnectionSettingsStore = ConnectionSettingsStore(),
+        projectsStore: ProjectsStore = ProjectsStore()
+    ) {
         self.store = store
+        self.projectsStore = projectsStore
         welcomeSeen = store.hasSeenWelcome()
-        workingDirectory = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory = FileManager.default.homeDirectoryForCurrentUser
+        workingDirectory = homeDirectory
+        projects = projectsStore.loadProjects()
+        homeSessionFile = projectsStore.loadHomeSessionFile()
+        pendingSessionFileToOpen = homeSessionFile
         if let saved = store.load() {
             settings = saved
             executablePath = saved.executablePath
             remoteAddress = saved.remoteAddress
             remoteToken = saved.remoteToken
         }
+        workbench.onCatalogLoaded = { [weak self] catalog in
+            self?.home.importNightlyDreamRuns(catalog.routineRuns, routines: catalog.routines)
+        }
+        workbench.onSkillsChanged = { [weak self] in
+            guard let self, self.settings?.mode != .remote, !self.executablePath.isEmpty, self.snapshot.phase != .streaming else { return }
+            self.pendingSessionFileToOpen = self.snapshot.sessionFile ?? (self.activeProjectID != nil ? self.activeProject?.sessionFile : self.homeSessionFile)
+            self.openRPC(executable: URL(fileURLWithPath: self.executablePath))
+        }
+    }
+
+    var activeProject: BrianProject? {
+        guard let activeProjectID else { return nil }
+        return projects.first { $0.id == activeProjectID }
     }
 
     var workingDirectoryPath: String { workingDirectory.path }
@@ -135,6 +167,7 @@ final class DesktopModel: ObservableObject {
         guard let settings, !isBusy else { return }
         switch settings.mode {
         case .local:
+            pendingSessionFileToOpen = activeProjectID != nil ? activeProject?.sessionFile : homeSessionFile
             startLocal()
         case .remote:
             startRemote()
@@ -154,6 +187,7 @@ final class DesktopModel: ObservableObject {
             return
         }
         if let serve {
+            guard snapshot.phase == .ready else { return }
             serve.sendPrompt(text)
             prompt = ""
         }
@@ -161,6 +195,9 @@ final class DesktopModel: ObservableObject {
 
     /// Whether prompts can carry images. Only the local RPC session takes them.
     var supportsImages: Bool { rpc != nil }
+
+    /// Whether follow-up prompts can be steered while a turn is already streaming.
+    var supportsStreamingSteer: Bool { rpc != nil }
 
     /// Send a prompt from outside the main composer (the quick chat). Returns whether it went out.
     @discardableResult
@@ -177,6 +214,7 @@ final class DesktopModel: ObservableObject {
             }
         }
         if let serve {
+            guard snapshot.phase == .ready else { return false }
             serve.sendPrompt(trimmed)
             return true
         }
@@ -229,6 +267,80 @@ final class DesktopModel: ObservableObject {
 
     func cloneSession() {
         performRPC { try $0.cloneSession() }
+    }
+
+    // MARK: - Continuous Home + Focused Projects
+
+    func selectHome() {
+        guard activeProjectID != nil else { return }
+        persistCurrentSessionFile()
+        activeProjectID = nil
+        switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
+    }
+
+    func selectProject(_ id: UUID) {
+        guard activeProjectID != id,
+              let project = projects.first(where: { $0.id == id }) else { return }
+        persistCurrentSessionFile()
+        activeProjectID = id
+        switchWorkspace(
+            directory: URL(fileURLWithPath: project.directoryPath),
+            savedSessionFile: project.sessionFile
+        )
+    }
+
+    @discardableResult
+    func createProject(name: String, directoryURL: URL) -> BrianProject {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = trimmed.isEmpty ? directoryURL.lastPathComponent : trimmed
+        let project = BrianProject(name: resolvedName, directoryPath: directoryURL.path)
+        projects.insert(project, at: 0)
+        projectsStore.saveProjects(projects)
+        selectProject(project.id)
+        return project
+    }
+
+    func renameProject(_ id: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[index].name = trimmed
+        projectsStore.saveProjects(projects)
+    }
+
+    func removeProject(_ id: UUID) {
+        let wasActive = activeProjectID == id
+        projects.removeAll { $0.id == id }
+        projectsStore.saveProjects(projects)
+        if wasActive {
+            activeProjectID = nil
+            switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
+        }
+    }
+
+    private func persistCurrentSessionFile() {
+        guard let file = snapshot.sessionFile, !file.isEmpty else { return }
+        if let activeProjectID,
+           let index = projects.firstIndex(where: { $0.id == activeProjectID }) {
+            if projects[index].sessionFile != file {
+                projects[index].sessionFile = file
+                projectsStore.saveProjects(projects)
+            }
+        } else if homeSessionFile != file {
+            homeSessionFile = file
+            projectsStore.saveHomeSessionFile(file)
+        }
+    }
+
+    private func switchWorkspace(directory: URL, savedSessionFile: String?) {
+        workingDirectory = directory
+        pendingSessionFileToOpen = savedSessionFile
+        guard settings?.mode != .remote else { return }
+        if !executablePath.isEmpty {
+            openRPC(executable: URL(fileURLWithPath: executablePath))
+        } else {
+            startLocal()
+        }
     }
 
     func refreshRemoteStatus() {
@@ -284,17 +396,87 @@ final class DesktopModel: ObservableObject {
                 settings = saved
             }
             isChoosingConnection = false
+            if !dismissedConversationalSetup && !BrianCli.isSetUp() {
+                needsConversationalSetup = true
+            }
             openRPC(executable: url)
+            workbench.reload(executablePath: url.path, workingDirectory: workingDirectory)
+        }
+    }
+
+    func completeConversationalSetup() {
+        needsConversationalSetup = false
+        if settings?.mode != .remote, !executablePath.isEmpty {
+            pendingSessionFileToOpen = snapshot.sessionFile ?? (activeProjectID != nil ? activeProject?.sessionFile : homeSessionFile)
+            openRPC(executable: URL(fileURLWithPath: executablePath))
+        }
+        refreshSurface()
+    }
+
+    func skipConversationalSetup() {
+        dismissedConversationalSetup = true
+        needsConversationalSetup = false
+    }
+
+    func runDreamNow() {
+        guard !home.isDreaming else { return }
+        let prompt = HomePinboardStore.dreamPrompt(activeGoals: goals.goals)
+        dreamStartMessageCount = snapshot.messages.count
+        home.isDreaming = true
+        if !send(prompt) {
+            home.isDreaming = false
+            dreamStartMessageCount = nil
+        }
+    }
+
+    func setNightlyDreamEnabled(_ enabled: Bool) {
+        home.nightlyDreamEnabled = enabled
+        guard settings?.mode != .remote, !executablePath.isEmpty else { return }
+        let routinePrompt = HomePinboardStore.nightlyDreamRoutinePrompt
+        let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
+        if enabled {
+            guard existing.isEmpty else { return }
+            workbench.perform(
+                .routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true),
+                executablePath: executablePath,
+                workingDirectory: workingDirectory
+            )
+        } else {
+            for routine in existing {
+                workbench.perform(
+                    .routinesRemove(id: routine.id),
+                    executablePath: executablePath,
+                    workingDirectory: workingDirectory
+                )
+            }
         }
     }
 
     private func openRPC(executable: URL) {
         stopSessions()
-        let configuration = BrianLaunchConfiguration.fromEnvironment(
-            executableURL: executable,
-            environment: ProcessInfo.processInfo.environment,
-            workingDirectory: workingDirectory
-        )
+        let environment = ProcessInfo.processInfo.environment
+        let configuration: BrianLaunchConfiguration
+        var openedSavedSession = false
+        if let raw = environment["BRIAN_ARGS"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            configuration = BrianLaunchConfiguration.fromEnvironment(
+                executableURL: executable,
+                environment: environment,
+                workingDirectory: workingDirectory
+            )
+        } else {
+            var extraArgs: [String] = []
+            if let pending = pendingSessionFileToOpen,
+               FileManager.default.fileExists(atPath: pending) {
+                extraArgs = ["--session", pending]
+                pendingSessionFileToOpen = nil
+                openedSavedSession = true
+            }
+            configuration = BrianLaunchConfiguration.rpcChild(
+                executableURL: executable,
+                extraArguments: extraArgs,
+                workingDirectory: workingDirectory
+            )
+        }
         let session = BrianSession(configuration: configuration)
         session.surfacesDialogs = true
         session.onChange = { [weak self] snapshot in
@@ -304,6 +486,9 @@ final class DesktopModel: ObservableObject {
         do {
             try session.start()
             try session.refreshCapabilities()
+            if openedSavedSession {
+                try session.loadMessages()
+            }
         } catch {
             publish(session.snapshot)
         }
@@ -340,12 +525,40 @@ final class DesktopModel: ObservableObject {
     }
 
     private func publish(_ snapshot: SessionSnapshot) {
-        if Thread.isMainThread {
-            self.snapshot = snapshot
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.snapshot = snapshot
+        let apply = { [weak self] in
+            guard let self else { return }
+            if self.home.isDreaming {
+                if self.snapshot.phase == .streaming, case .ready = snapshot.phase {
+                    let start = self.dreamStartMessageCount ?? snapshot.messages.count
+                    let newMessages = start <= snapshot.messages.count ? snapshot.messages.dropFirst(start) : snapshot.messages[...]
+                    if let reply = newMessages.last(where: { $0.role == .assistant })?.text,
+                       !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.home.recordDream(summary: reply)
+                    }
+                    self.home.isDreaming = false
+                    self.dreamStartMessageCount = nil
+                } else if case .failed = snapshot.phase {
+                    self.home.isDreaming = false
+                    self.dreamStartMessageCount = nil
+                }
             }
+            self.snapshot = snapshot
+            if let pending = self.pendingSessionFileToOpen,
+               snapshot.phase == .ready,
+               FileManager.default.fileExists(atPath: pending) {
+                self.pendingSessionFileToOpen = nil
+                if snapshot.sessionFile != pending {
+                    self.openSessionFile(pending)
+                }
+            } else if snapshot.phase == .ready {
+                self.pendingSessionFileToOpen = nil
+                self.persistCurrentSessionFile()
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 }

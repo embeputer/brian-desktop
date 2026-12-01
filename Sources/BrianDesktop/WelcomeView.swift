@@ -106,38 +106,9 @@ enum NewSpiritFont {
 
 private struct AppMark: View {
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(white: 0.34),
-                            Color(white: 0.14),
-                            Color(white: 0.06),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            RadialGradient(
-                colors: [Color.white.opacity(0.34), Color.clear],
-                center: UnitPoint(x: 0.32, y: 0.22),
-                startRadius: 2,
-                endRadius: 78
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            Text("B")
-                .font(.system(size: 64, weight: .semibold))
-                .foregroundStyle(.white)
-                .offset(y: -3)
-        }
-        .frame(width: 96, height: 96)
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-        }
-        .shadow(color: Color.black.opacity(0.22), radius: 18, y: 10)
-        .accessibilityHidden(true)
+        BrianMark(size: 88, framed: true)
+            .shadow(color: Color.black.opacity(0.18), radius: 16, y: 8)
+            .accessibilityHidden(true)
     }
 }
 #endif
