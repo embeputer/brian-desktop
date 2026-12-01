@@ -157,10 +157,16 @@ public final class ServeSession {
                 completion(.failure(BrianClientError(
                     message: "Hello, can't reach Brian's server at \(hostLabel). Make sure brian serve or brian wake is running and reachable."
                 )))
-            case .success(let (status, _)):
+            case .success(let (status, data)):
                 guard (200..<300).contains(status) else {
                     completion(.failure(BrianClientError(
                         message: "Hello, can't reach Brian's server at \(hostLabel) (HTTP \(status))."
+                    )))
+                    return
+                }
+                guard let object = JSONLookup.object(from: data), JSONLookup.bool(object["ok"]) == true else {
+                    completion(.failure(BrianClientError(
+                        message: "Hello, can't reach Brian's server at \(hostLabel) (unexpected response)."
                     )))
                     return
                 }
@@ -174,12 +180,18 @@ public final class ServeSession {
                         completion(.failure(BrianClientError(
                             message: "Hello, can't reach Brian's server at \(hostLabel). Make sure brian serve or brian wake is running and reachable."
                         )))
-                    case .success(let (authStatus, _)):
+                    case .success(let (authStatus, authData)):
                         if authStatus == 401 {
                             completion(.failure(BrianClientError(
                                 message: "Reached Brian's server, but the access token was rejected. Check ~/.brian/agent/serve.json."
                             )))
                         } else if (200..<300).contains(authStatus) {
+                            guard (try? JSONSerialization.jsonObject(with: authData)) is [String: Any] else {
+                                completion(.failure(BrianClientError(
+                                    message: "Hello, can't reach Brian's server at \(hostLabel) (unexpected response)."
+                                )))
+                                return
+                            }
                             completion(.success(()))
                         } else {
                             completion(.failure(BrianClientError(

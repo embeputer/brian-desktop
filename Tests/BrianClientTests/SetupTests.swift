@@ -101,6 +101,18 @@ final class SetupTests: XCTestCase {
             XCTFail("Expected unauthorized failure")
         }
 
+        let proxyHtml = ScriptedServeTransport()
+        proxyHtml.results = [
+            .success((200, Data("<html><body>Fallback</body></html>".utf8))),
+        ]
+        var htmlResult: Result<Void, BrianClientError>?
+        ServeSession.verifyReachable(endpoint: ep, transport: proxyHtml) { htmlResult = $0 }
+        if case .failure(let err) = htmlResult {
+            XCTAssertTrue(err.message.contains("can't reach Brian's server"))
+        } else {
+            XCTFail("Expected non-JSON proxy page to be rejected")
+        }
+
         let healthy = ScriptedServeTransport()
         healthy.results = [
             .success((200, Data(#"{"ok":true}"#.utf8))),
