@@ -298,70 +298,58 @@ struct ContentView: View {
             switch destination {
             case .chat:
                 if model.activeProjectID == nil && brianTabMode == .board {
-                    ZStack(alignment: .bottom) {
-                        HomePinboardView(
-                            model: model,
-                            pinboard: model.home,
-                            goals: model.goals,
-                            workbench: model.workbench,
-                            selectedPin: $selectedPin,
-                            onOpenGoals: { destination = .goals },
-                            onOpenRoutines: { destination = .section(.routines) }
-                        )
-                        .safeAreaInset(edge: .bottom) {
-                            Color.clear.frame(height: 108)
-                        }
+                    HomePinboardView(
+                        model: model,
+                        pinboard: model.home,
+                        goals: model.goals,
+                        workbench: model.workbench,
+                        selectedPin: $selectedPin,
+                        onOpenGoals: { destination = .goals },
+                        onOpenRoutines: { destination = .section(.routines) }
+                    )
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
                         bottomComposerArea(placeholder: "Reply to Brian…")
                     }
                 } else if model.snapshot.messages.isEmpty {
                     emptyHome
                 } else {
-                    ZStack(alignment: .bottom) {
-                        transcript
-                        bottomComposerArea(placeholder: "Reply to Brian…")
-                    }
+                    transcript
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            bottomComposerArea(placeholder: "Reply to Brian…")
+                        }
                 }
             case .goals:
-                ZStack(alignment: .bottom) {
-                    GoalsPage(
-                        model: model,
-                        goals: model.goals,
-                        onWorkOnGoal: { goal in
-                            destination = .chat
-                            brianTabMode = .chat
-                            var prompt = "Let's work on this goal: \(goal.title)"
-                            if !goal.notes.isEmpty {
-                                prompt += "\n\nContext: \(goal.notes)"
-                            }
-                            let remaining = goal.steps.filter { !$0.done }.map(\.title)
-                            if !remaining.isEmpty {
-                                prompt += "\n\nRemaining steps:\n" + remaining.map { "- \($0)" }.joined(separator: "\n")
-                            }
-                            _ = model.send(prompt)
-                            composerFocused = true
+                GoalsPage(
+                    model: model,
+                    goals: model.goals,
+                    onWorkOnGoal: { goal in
+                        destination = .chat
+                        brianTabMode = .chat
+                        var prompt = "Let's work on this goal: \(goal.title)"
+                        if !goal.notes.isEmpty {
+                            prompt += "\n\nContext: \(goal.notes)"
                         }
-                    )
-                    .safeAreaInset(edge: .bottom) {
-                        Color.clear.frame(height: 84)
+                        let remaining = goal.steps.filter { !$0.done }.map(\.title)
+                        if !remaining.isEmpty {
+                            prompt += "\n\nRemaining steps:\n" + remaining.map { "- \($0)" }.joined(separator: "\n")
+                        }
+                        _ = model.send(prompt)
+                        composerFocused = true
                     }
+                )
+                .safeAreaInset(edge: .bottom, spacing: 0) {
                     floatingPillFadeFooter
                 }
             case .integrations:
-                ZStack(alignment: .bottom) {
-                    IntegrationsPage(model: model, workbench: model.workbench)
-                        .safeAreaInset(edge: .bottom) {
-                            Color.clear.frame(height: 84)
-                        }
-                    floatingPillFadeFooter
-                }
+                IntegrationsPage(model: model, workbench: model.workbench)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        floatingPillFadeFooter
+                    }
             case .section(let section):
-                ZStack(alignment: .bottom) {
-                    AgentSectionPage(model: model, workbench: model.workbench, section: section)
-                        .safeAreaInset(edge: .bottom) {
-                            Color.clear.frame(height: 84)
-                        }
-                    floatingPillFadeFooter
-                }
+                AgentSectionPage(model: model, workbench: model.workbench, section: section)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        floatingPillFadeFooter
+                    }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: destination)
@@ -554,7 +542,7 @@ struct ContentView: View {
                 .frame(maxWidth: 680, alignment: .leading)
                 .padding(.horizontal, 32)
                 .padding(.top, 16)
-                .padding(.bottom, 118)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: scrollToken) { _, _ in
