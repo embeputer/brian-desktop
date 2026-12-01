@@ -1358,31 +1358,83 @@ private struct RoutineRow: View {
     }
 }
 
+private enum McpCategory: String, CaseIterable, Identifiable {
+    case all = "All"
+    case productivity = "Productivity"
+    case engineering = "Engineering"
+    case dataAndSearch = "Data & Search"
+    case designAndBusiness = "Design & Business"
+
+    var id: String { rawValue }
+}
+
 private struct McpPreset: Identifiable {
     let id: String
     let name: String
     let tagline: String
     let url: String
     let monogram: String
+    let category: McpCategory
 
     static let popular: [McpPreset] = [
-        McpPreset(id: "granola", name: "Granola", tagline: "Meeting notes & transcripts", url: "https://mcp.granola.ai/mcp", monogram: "Gr"),
-        McpPreset(id: "linear", name: "Linear", tagline: "Issues, cycles & roadmaps", url: "https://mcp.linear.app/mcp", monogram: "Li"),
-        McpPreset(id: "github", name: "GitHub", tagline: "Repos, PRs & code search", url: "https://api.githubcopilot.com/mcp/", monogram: "GH"),
-        McpPreset(id: "notion", name: "Notion", tagline: "Pages, docs & databases", url: "https://mcp.notion.com/mcp", monogram: "N"),
-        McpPreset(id: "figma", name: "Figma", tagline: "Design files & components", url: "https://mcp.figma.com/mcp", monogram: "Fg"),
-        McpPreset(id: "sentry", name: "Sentry", tagline: "Errors & performance traces", url: "https://mcp.sentry.dev/mcp", monogram: "Se"),
+        // Productivity & Communication
+        McpPreset(id: "granola", name: "Granola", tagline: "Meeting notes & transcripts", url: "https://mcp.granola.ai/mcp", monogram: "Gr", category: .productivity),
+        McpPreset(id: "notion", name: "Notion", tagline: "Pages, docs & databases", url: "https://mcp.notion.com/mcp", monogram: "N", category: .productivity),
+        McpPreset(id: "slack", name: "Slack", tagline: "Channels, threads & messages", url: "https://mcp.slack.com/mcp", monogram: "Sl", category: .productivity),
+        McpPreset(id: "linear", name: "Linear", tagline: "Issues, cycles & roadmaps", url: "https://mcp.linear.app/mcp", monogram: "Li", category: .productivity),
+        McpPreset(id: "atlassian", name: "Atlassian", tagline: "Jira issues & Confluence docs", url: "https://mcp.atlassian.com/v1/mcp", monogram: "At", category: .productivity),
+        McpPreset(id: "asana", name: "Asana", tagline: "Projects, tasks & timelines", url: "https://mcp.asana.com/v2/mcp", monogram: "As", category: .productivity),
+        McpPreset(id: "todoist", name: "Todoist", tagline: "Personal tasks & schedules", url: "https://ai.todoist.net/mcp", monogram: "Td", category: .productivity),
+        McpPreset(id: "monday", name: "Monday", tagline: "Boards, items & workflows", url: "https://mcp.monday.com/mcp", monogram: "Mo", category: .productivity),
+        McpPreset(id: "intercom", name: "Intercom", tagline: "Conversations & help center", url: "https://mcp.intercom.com/mcp", monogram: "Ic", category: .productivity),
+
+        // Engineering & Infrastructure
+        McpPreset(id: "github", name: "GitHub", tagline: "Repos, PRs & code search", url: "https://api.githubcopilot.com/mcp/", monogram: "GH", category: .engineering),
+        McpPreset(id: "vercel", name: "Vercel", tagline: "Deployments, logs & projects", url: "https://mcp.vercel.com", monogram: "Vc", category: .engineering),
+        McpPreset(id: "sentry", name: "Sentry", tagline: "Errors & performance traces", url: "https://mcp.sentry.dev/mcp", monogram: "Se", category: .engineering),
+        McpPreset(id: "supabase", name: "Supabase", tagline: "Postgres, auth & edge functions", url: "https://mcp.supabase.com/mcp", monogram: "Sb", category: .engineering),
+        McpPreset(id: "neon", name: "Neon", tagline: "Serverless Postgres & branches", url: "https://mcp.neon.tech/mcp", monogram: "Ne", category: .engineering),
+        McpPreset(id: "posthog", name: "PostHog", tagline: "Analytics, flags & funnels", url: "https://mcp.posthog.com/mcp", monogram: "PH", category: .engineering),
+        McpPreset(id: "cloudflare-docs", name: "Cloudflare Docs", tagline: "Workers, Pages & R2 docs", url: "https://docs.mcp.cloudflare.com/mcp", monogram: "CF", category: .engineering),
+
+        // Data, Docs & AI Search
+        McpPreset(id: "exa", name: "Exa", tagline: "Neural web & code search", url: "https://mcp.exa.ai/mcp", monogram: "Ex", category: .dataAndSearch),
+        McpPreset(id: "context7", name: "Context7", tagline: "Live library & framework docs", url: "https://mcp.context7.com/mcp", monogram: "C7", category: .dataAndSearch),
+        McpPreset(id: "deepwiki", name: "DeepWiki", tagline: "Architecture docs for GitHub repos", url: "https://mcp.deepwiki.com/mcp", monogram: "DW", category: .dataAndSearch),
+        McpPreset(id: "huggingface", name: "Hugging Face", tagline: "Models, datasets & Spaces", url: "https://huggingface.co/mcp", monogram: "HF", category: .dataAndSearch),
+
+        // Design & Business
+        McpPreset(id: "figma", name: "Figma", tagline: "Design files & components", url: "https://mcp.figma.com/mcp", monogram: "Fg", category: .designAndBusiness),
+        McpPreset(id: "canva", name: "Canva", tagline: "Decks, assets & brand designs", url: "https://mcp.canva.com/mcp", monogram: "Cv", category: .designAndBusiness),
+        McpPreset(id: "webflow", name: "Webflow", tagline: "Sites, CMS & publishing", url: "https://mcp.webflow.com/mcp", monogram: "Wf", category: .designAndBusiness),
+        McpPreset(id: "stripe", name: "Stripe", tagline: "Payments, customers & invoices", url: "https://mcp.stripe.com", monogram: "St", category: .designAndBusiness),
+        McpPreset(id: "hubspot", name: "HubSpot", tagline: "CRM contacts, deals & notes", url: "https://mcp.hubspot.com", monogram: "HS", category: .designAndBusiness),
+        McpPreset(id: "paypal", name: "PayPal", tagline: "Orders, invoices & payouts", url: "https://mcp.paypal.com/mcp", monogram: "PP", category: .designAndBusiness),
     ]
 }
 
 private struct McpSection: View {
     @ObservedObject var model: DesktopModel
     @ObservedObject var workbench: AgentWorkbench
+    @State private var selectedCategory: McpCategory = .all
+    @State private var searchQuery = ""
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
         GridItem(.flexible(), spacing: 10),
     ]
+
+    private var filteredPresets: [McpPreset] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return McpPreset.popular.filter { preset in
+            let matchesCategory = selectedCategory == .all || preset.category == selectedCategory
+            guard matchesCategory else { return false }
+            if query.isEmpty { return true }
+            return preset.name.lowercased().contains(query)
+                || preset.tagline.lowercased().contains(query)
+                || preset.category.rawValue.lowercased().contains(query)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -1419,12 +1471,45 @@ private struct McpSection: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Popular")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(BrianTheme.secondaryInk)
+                HStack(alignment: .center, spacing: 10) {
+                    Text("Catalog (\(filteredPresets.count))")
+                        .font(BrianFont.ui(11.5, weight: .semibold))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                    Spacer()
+                    BrianField(placeholder: "Search MCPs…", text: $searchQuery)
+                        .frame(maxWidth: 200)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(McpCategory.allCases) { category in
+                            let active = category == selectedCategory
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.14)) {
+                                    selectedCategory = category
+                                }
+                            } label: {
+                                Text(category.rawValue)
+                                    .font(BrianFont.ui(11.5, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? BrianTheme.ink : BrianTheme.secondaryInk)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        active ? BrianTheme.elevated : BrianTheme.surface,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(active ? BrianTheme.ink.opacity(0.25) : BrianTheme.border, lineWidth: 0.75)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
 
                 LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(McpPreset.popular) { preset in
+                    ForEach(filteredPresets) { preset in
                         let installed = isInstalled(preset)
                         HStack(spacing: 10) {
                             Text(preset.monogram)
@@ -1439,10 +1524,10 @@ private struct McpSection: View {
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(preset.name)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(BrianFont.ui(13, weight: .semibold))
                                     .foregroundStyle(BrianTheme.ink)
                                 Text(preset.tagline)
-                                    .font(.system(size: 11.5))
+                                    .font(BrianFont.ui(11.5))
                                     .foregroundStyle(BrianTheme.secondaryInk)
                                     .lineLimit(1)
                             }
@@ -1451,7 +1536,7 @@ private struct McpSection: View {
 
                             if installed {
                                 Text("Added")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(BrianFont.ui(11, weight: .medium))
                                     .foregroundStyle(BrianTheme.secondaryInk)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
