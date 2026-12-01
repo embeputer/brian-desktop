@@ -623,8 +623,20 @@ public final class BrianCliClient {
         let folders = parsed(.memoryFolders, fallback: "Couldn't list memory folders.") { BrianCli.folders(from: $0) } ?? []
         let routines = parsed(.routinesList, fallback: "Couldn't list routines.") { BrianCli.routines(from: $0) } ?? []
         let routineRuns: [RoutineRunSummary] = {
-            guard let output = try? run(.routinesHistoryJson(id: nil)), output.status == 0 else { return [] }
-            return BrianCli.routineRuns(from: output.stdout) ?? []
+            var byID: [String: RoutineRunSummary] = [:]
+            if let output = try? run(.routinesHistoryJson(id: nil)), output.status == 0,
+               let all = BrianCli.routineRuns(from: output.stdout)
+            {
+                for run in all { byID[run.id] = run }
+            }
+            for routine in routines where routine.type == "task" {
+                if let output = try? run(.routinesHistoryJson(id: routine.id)), output.status == 0,
+                   let runs = BrianCli.routineRuns(from: output.stdout)
+                {
+                    for run in runs { byID[run.id] = run }
+                }
+            }
+            return byID.values.sorted { $0.startedAt > $1.startedAt }
         }()
         let mcp = parsed(.mcpList, fallback: "Couldn't list MCP servers.") { BrianCli.mcp(from: $0) }
             ?? McpCatalog(servers: [], errors: [], note: nil)
