@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var showsBlobPicker = false
     @State private var showsProjectsPopover = false
     @State private var showsSubBriansPopover = false
+    @State private var showsTopBarSubBriansPopover = false
     @State private var showsStderrPopover = false
     @State private var showsNewProjectSheet = false
     @EnvironmentObject private var updates: UpdateController
@@ -381,7 +382,7 @@ struct ContentView: View {
 
                 if model.snapshot.activeSubBrianCount > 0 {
                     Button {
-                        showsSubBriansPopover.toggle()
+                        showsTopBarSubBriansPopover.toggle()
                     } label: {
                         HStack(spacing: 5) {
                             BrianMark(size: 13, state: .thinking)
@@ -401,6 +402,11 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Active parallel Sub-Brians")
+                    .popover(isPresented: $showsTopBarSubBriansPopover, arrowEdge: .bottom) {
+                        subBriansPopover {
+                            showsTopBarSubBriansPopover = false
+                        }
+                    }
                 }
 
                 if quickChat.isEnabled {
@@ -879,24 +885,9 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .help("Run parallel Sub-Brians or view active workers")
             .popover(isPresented: $showsSubBriansPopover, arrowEdge: .top) {
-                SubBriansPopoverView(
-                    runs: model.snapshot.subBrianRuns,
-                    canLaunch: model.snapshot.canSend || (model.supportsStreamingSteer && model.snapshot.phase == .streaming),
-                    onLaunchParallel: { tasks in
-                        let lines = tasks.enumerated().map { idx, item in
-                            "\(idx + 1). [\(item.agent)] \(item.task)"
-                        }.joined(separator: "\n")
-                        let prompt = """
-                        Run these tasks in parallel using the `subagent` tool (`tasks` array), then synthesize the results concisely:
-                        \(lines)
-                        """
-                        guard model.send(prompt) else { return }
-                        showsSubBriansPopover = false
-                        destination = .chat
-                        brianTabMode = .chat
-                        composerFocused = true
-                    }
-                )
+                subBriansPopover {
+                    showsSubBriansPopover = false
+                }
             }
 
             modelPicker
@@ -949,6 +940,27 @@ struct ContentView: View {
                 .foregroundStyle(BrianTheme.ink.opacity(0.85))
                 .lineLimit(1)
         }
+    }
+
+    private func subBriansPopover(dismiss: @escaping () -> Void) -> some View {
+        SubBriansPopoverView(
+            runs: model.snapshot.subBrianRuns,
+            canLaunch: model.snapshot.canSend || (model.supportsStreamingSteer && model.snapshot.phase == .streaming),
+            onLaunchParallel: { tasks in
+                let lines = tasks.enumerated().map { idx, item in
+                    "\(idx + 1). [\(item.agent)] \(item.task)"
+                }.joined(separator: "\n")
+                let prompt = """
+                Run these tasks in parallel using the `subagent` tool (`tasks` array), then synthesize the results concisely:
+                \(lines)
+                """
+                guard model.send(prompt) else { return }
+                dismiss()
+                destination = .chat
+                brianTabMode = .chat
+                composerFocused = true
+            }
+        )
     }
 
     // MARK: - Helpers
