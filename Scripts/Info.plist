@@ -30,6 +30,8 @@
 	<string>https://github.com/embeputer/brian-desktop/releases/latest/download/appcast.json</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 		<key>NSExceptionDomains</key>

@@ -153,9 +153,9 @@ public final class ServeSession {
         let hostLabel = endpoint.baseURL.host ?? endpoint.baseURL.absoluteString
         _ = transport.send(request: healthReq) { result in
             switch result {
-            case .failure:
+            case .failure(let error):
                 completion(.failure(BrianClientError(
-                    message: "Hello, can't reach Brian's server at \(hostLabel). Make sure brian serve or brian wake is running and reachable."
+                    message: "Hello, can't reach Brian's server at \(hostLabel) (\(error.localizedDescription)). Make sure brian serve or brian wake is running and reachable."
                 )))
             case .success(let (status, data)):
                 guard (200..<300).contains(status) else {
