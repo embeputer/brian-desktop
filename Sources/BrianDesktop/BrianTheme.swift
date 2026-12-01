@@ -181,45 +181,108 @@ private struct BrianGlyph: Shape {
     }
 }
 
-/// Clean native macOS Markdown renderer for assistant replies: supports
-/// paragraphs, headings, bullet lists, inline markdown, and fenced code blocks
-/// with a copy action.
+/// Clean native macOS Markdown renderer for chat replies, Quick Chat, and Board cards:
+/// supports headings (H1–H6), paragraphs, bullet & numbered lists (with nesting),
+/// task checkboxes, blockquotes, horizontal rules, tables, inline markdown
+/// (bold, italic, strikethrough, inline code, links), and fenced code blocks.
 struct MarkdownText: View {
     let text: String
     var fontSize: CGFloat = 14.5
+    var foregroundColor: Color = BrianTheme.ink
+    var compact: Bool = false
+    var maxBlocks: Int? = nil
+    var selectable: Bool = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .code(let language, let code):
-                    CodeBlockView(language: language, code: code)
-                case .heading(let level, let content):
-                    inlineText(content)
-                        .font(.system(size: level <= 2 ? fontSize + 3 : fontSize + 1.5, weight: .semibold))
-                        .foregroundStyle(BrianTheme.ink)
-                        .padding(.top, 4)
-                case .bullet(let content):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                            .font(.system(size: fontSize, weight: .semibold))
-                            .foregroundStyle(BrianTheme.secondaryInk)
-                        inlineText(content)
-                            .font(.system(size: fontSize))
-                            .foregroundStyle(BrianTheme.ink)
-                            .lineSpacing(4)
-                    }
-                    .padding(.leading, 4)
-                case .paragraph(let content):
-                    inlineText(content)
-                        .font(.system(size: fontSize))
-                        .foregroundStyle(BrianTheme.ink)
-                        .lineSpacing(4.5)
-                }
+        let rendered = maxBlocks.map { Array(blocks.prefix($0)) } ?? blocks
+        let content = VStack(alignment: .leading, spacing: compact ? 5 : 10) {
+            ForEach(Array(rendered.enumerated()), id: \.offset) { _, block in
+                blockView(block)
             }
         }
-        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+
+        if selectable {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: Block) -> some View {
+        switch block {
+        case .code(let language, let code):
+            CodeBlockView(language: language, code: code)
+        case .heading(let level, let content):
+            let delta: CGFloat = level == 1 ? 4 : (level == 2 ? 2.5 : (level == 3 ? 1.5 : 0.5))
+            inlineText(content)
+                .font(BrianFont.ui(fontSize + delta, weight: .semibold))
+                .foregroundStyle(BrianTheme.ink)
+                .padding(.top, compact ? 2 : 4)
+        case .bullet(let indent, let content):
+            HStack(alignment: .firstTextBaseline, spacing: compact ? 6 : 8) {
+                Text(indent > 0 ? "◦" : "•")
+                    .font(BrianFont.ui(fontSize, weight: .semibold))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                inlineText(content)
+                    .font(BrianFont.ui(fontSize))
+                    .foregroundStyle(foregroundColor)
+                    .lineSpacing(compact ? 2.5 : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(indent) * 14 + (compact ? 2 : 4))
+        case .ordered(let indent, let number, let content):
+            HStack(alignment: .firstTextBaseline, spacing: compact ? 6 : 8) {
+                Text("\(number).")
+                    .font(BrianFont.ui(fontSize - 0.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .monospacedDigit()
+                inlineText(content)
+                    .font(BrianFont.ui(fontSize))
+                    .foregroundStyle(foregroundColor)
+                    .lineSpacing(compact ? 2.5 : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(indent) * 14 + (compact ? 2 : 4))
+        case .task(let indent, let checked, let content):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: fontSize - 1.5))
+                    .foregroundStyle(checked ? BrianTheme.accent : BrianTheme.secondaryInk)
+                inlineText(content)
+                    .font(BrianFont.ui(fontSize))
+                    .foregroundStyle(checked ? BrianTheme.secondaryInk : foregroundColor)
+                    .strikethrough(checked)
+                    .lineSpacing(compact ? 2.5 : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(indent) * 14 + (compact ? 2 : 4))
+        case .blockquote(let content):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(BrianTheme.borderStrong)
+                    .frame(width: 3)
+                inlineText(content)
+                    .font(BrianFont.ui(fontSize - 0.5))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .lineSpacing(compact ? 2.5 : 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+        case .rule:
+            Divider()
+                .overlay(BrianTheme.border)
+                .padding(.vertical, compact ? 2 : 4)
+        case .table(let headers, let rows):
+            MarkdownTableView(headers: headers, rows: rows, fontSize: max(11.5, fontSize - 1.5))
+        case .paragraph(let content):
+            inlineText(content)
+                .font(BrianFont.ui(fontSize))
+                .foregroundStyle(foregroundColor)
+                .lineSpacing(compact ? 2.5 : 4.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func inlineText(_ raw: String) -> Text {
@@ -235,13 +298,18 @@ struct MarkdownText: View {
     private enum Block {
         case paragraph(String)
         case heading(Int, String)
-        case bullet(String)
+        case bullet(Int, String)
+        case ordered(Int, String, String)
+        case task(Int, Bool, String)
+        case blockquote(String)
+        case rule
+        case table([String], [[String]])
         case code(String, String)
     }
 
     private var blocks: [Block] {
         var result: [Block] = []
-        let lines = text.components(separatedBy: "\n")
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var i = 0
         var paragraphBuffer: [String] = []
 
@@ -278,28 +346,77 @@ struct MarkdownText: View {
                 continue
             }
 
-            if trimmed.hasPrefix("### ") {
+            if Self.isHorizontalRule(trimmed) {
                 flushParagraph()
-                result.append(.heading(3, String(trimmed.dropFirst(4))))
-                i += 1
-                continue
-            }
-            if trimmed.hasPrefix("## ") {
-                flushParagraph()
-                result.append(.heading(2, String(trimmed.dropFirst(3))))
-                i += 1
-                continue
-            }
-            if trimmed.hasPrefix("# ") {
-                flushParagraph()
-                result.append(.heading(1, String(trimmed.dropFirst(2))))
+                result.append(.rule)
                 i += 1
                 continue
             }
 
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+            if let (level, headingText) = Self.parseHeading(trimmed) {
                 flushParagraph()
-                result.append(.bullet(String(trimmed.dropFirst(2))))
+                result.append(.heading(level, headingText))
+                i += 1
+                continue
+            }
+
+            // Markdown table: header row + separator row (e.g. |---|---|)
+            if trimmed.contains("|"),
+               i + 1 < lines.count,
+               Self.isTableSeparator(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
+                flushParagraph()
+                let headers = Self.splitTableRow(trimmed)
+                i += 2
+                var rows: [[String]] = []
+                while i < lines.count {
+                    let rowTrimmed = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard !rowTrimmed.isEmpty && rowTrimmed.contains("|") else { break }
+                    rows.append(Self.splitTableRow(rowTrimmed))
+                    i += 1
+                }
+                result.append(.table(headers, rows))
+                continue
+            }
+
+            // Blockquote (merge consecutive > lines)
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                var quoteLines: [String] = []
+                while i < lines.count {
+                    let qt = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard qt.hasPrefix(">") else { break }
+                    let stripped = qt.dropFirst().trimmingCharacters(in: .whitespaces)
+                    quoteLines.append(stripped)
+                    i += 1
+                }
+                result.append(.blockquote(quoteLines.joined(separator: "\n")))
+                continue
+            }
+
+            let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" })
+                .reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+            let indentLevel = min(leadingSpaces / 2, 3)
+
+            // Task list: - [ ] / - [x] / * [x]
+            if let (checked, taskText) = Self.parseTaskItem(trimmed) {
+                flushParagraph()
+                result.append(.task(indentLevel, checked, taskText))
+                i += 1
+                continue
+            }
+
+            // Unordered bullet: - / * / +
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
+                flushParagraph()
+                result.append(.bullet(indentLevel, String(trimmed.dropFirst(2))))
+                i += 1
+                continue
+            }
+
+            // Ordered list: 1. / 2)
+            if let (num, itemText) = Self.parseOrderedItem(trimmed) {
+                flushParagraph()
+                result.append(.ordered(indentLevel, num, itemText))
                 i += 1
                 continue
             }
@@ -309,6 +426,114 @@ struct MarkdownText: View {
         }
         flushParagraph()
         return result
+    }
+
+    private static func isHorizontalRule(_ trimmed: String) -> Bool {
+        let stripped = trimmed.replacingOccurrences(of: " ", with: "")
+        guard stripped.count >= 3 else { return false }
+        return stripped.allSatisfy({ $0 == "-" })
+            || stripped.allSatisfy({ $0 == "*" })
+            || stripped.allSatisfy({ $0 == "_" })
+    }
+
+    private static func parseHeading(_ trimmed: String) -> (Int, String)? {
+        let hashes = trimmed.prefix(while: { $0 == "#" })
+        guard (1...6).contains(hashes.count) else { return nil }
+        let rest = trimmed.dropFirst(hashes.count)
+        guard rest.first == " " else { return nil }
+        return (hashes.count, String(rest.dropFirst()).trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func parseTaskItem(_ trimmed: String) -> (Bool, String)? {
+        guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") else { return nil }
+        let rest = trimmed.dropFirst(2)
+        if rest.hasPrefix("[ ] ") {
+            return (false, String(rest.dropFirst(4)))
+        }
+        if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") {
+            return (true, String(rest.dropFirst(4)))
+        }
+        return nil
+    }
+
+    private static func parseOrderedItem(_ trimmed: String) -> (String, String)? {
+        let digits = trimmed.prefix(while: { $0.isNumber })
+        guard !digits.isEmpty && digits.count <= 4 else { return nil }
+        let rest = trimmed.dropFirst(digits.count)
+        guard rest.hasPrefix(". ") || rest.hasPrefix(") ") else { return nil }
+        return (String(digits), String(rest.dropFirst(2)))
+    }
+
+    private static func isTableSeparator(_ trimmed: String) -> Bool {
+        guard trimmed.contains("|") && trimmed.contains("-") else { return false }
+        let cells = splitTableRow(trimmed)
+        guard !cells.isEmpty else { return false }
+        return cells.allSatisfy { cell in
+            let s = cell.trimmingCharacters(in: .whitespaces)
+            return !s.isEmpty && s.allSatisfy({ $0 == "-" || $0 == ":" }) && s.contains("-")
+        }
+    }
+
+    private static func splitTableRow(_ trimmed: String) -> [String] {
+        var s = trimmed
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|") { s.removeLast() }
+        return s.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+private struct MarkdownTableView: View {
+    let headers: [String]
+    let rows: [[String]]
+    let fontSize: CGFloat
+
+    var body: some View {
+        let columnCount = max(headers.count, rows.map(\.count).max() ?? 0)
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(0..<columnCount, id: \.self) { col in
+                        cellText(col < headers.count ? headers[col] : "", bold: true)
+                            .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                    }
+                }
+                .background(BrianTheme.surface)
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Divider().overlay(BrianTheme.border)
+                    HStack(spacing: 0) {
+                        ForEach(0..<columnCount, id: \.self) { col in
+                            cellText(col < row.count ? row[col] : "", bold: false)
+                                .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                }
+            }
+            .background(BrianTheme.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+            )
+        }
+    }
+
+    private func cellText(_ raw: String, bold: Bool) -> some View {
+        let text: Text
+        if let attr = try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            text = Text(attr)
+        } else {
+            text = Text(raw)
+        }
+        return text
+            .font(BrianFont.ui(fontSize, weight: bold ? .semibold : .regular))
+            .foregroundStyle(BrianTheme.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

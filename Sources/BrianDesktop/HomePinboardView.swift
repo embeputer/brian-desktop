@@ -83,36 +83,7 @@ struct HomePinboardView: View {
                         if pinboard.sortedPins.isEmpty && activeGoals.isEmpty && workbench.routines.isEmpty {
                             emptyBoard
                         } else {
-                            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                                ForEach(pinboard.sortedPins) { pin in
-                                    PinCard(
-                                        pin: pin,
-                                        onSelect: { selectedPin = pin },
-                                        onTogglePinned: { pinboard.togglePinned(pin.id) },
-                                        onRemove: {
-                                            if selectedPin?.id == pin.id { selectedPin = nil }
-                                            pinboard.removePin(pin.id)
-                                        }
-                                    )
-                                }
-
-                                if !activeGoals.isEmpty {
-                                    GoalsSnapshotCard(
-                                        goals: Array(activeGoals.prefix(4)),
-                                        onToggleStep: { goalID, stepID in
-                                            goals.toggleStep(goalID: goalID, stepID: stepID)
-                                        },
-                                        onOpenGoals: onOpenGoals
-                                    )
-                                }
-
-                                if !workbench.routines.isEmpty {
-                                    RoutinesSnapshotCard(
-                                        routines: Array(workbench.routines.prefix(4)),
-                                        onOpenRoutines: onOpenRoutines
-                                    )
-                                }
-                            }
+                            masonryBoardGrid
                         }
                     }
                     .frame(maxWidth: 780, alignment: .leading)
@@ -145,6 +116,96 @@ struct HomePinboardView: View {
                 onToggleProactiveScouting: { enabled in
                     model.setProactiveScoutingEnabled(enabled)
                 }
+            )
+        }
+    }
+
+    private enum BoardCardItem: Identifiable {
+        case pin(HomePin)
+        case goals
+        case routines
+
+        var id: String {
+            switch self {
+            case .pin(let pin): return "pin-\(pin.id.uuidString)"
+            case .goals: return "goals-snapshot"
+            case .routines: return "routines-snapshot"
+            }
+        }
+    }
+
+    private var boardCardColumns: ([BoardCardItem], [BoardCardItem]) {
+        var items: [(BoardCardItem, Int)] = pinboard.sortedPins.map { pin in
+            let weight = max(2, min(10, 2 + pin.body.count / 55))
+            return (.pin(pin), weight)
+        }
+        if !activeGoals.isEmpty {
+            items.append((.goals, 3 + min(4, activeGoals.count)))
+        }
+        if !workbench.routines.isEmpty {
+            items.append((.routines, 2 + min(4, workbench.routines.count)))
+        }
+
+        var left: [BoardCardItem] = []
+        var right: [BoardCardItem] = []
+        var leftWeight = 0
+        var rightWeight = 0
+        for (item, weight) in items {
+            if leftWeight <= rightWeight {
+                left.append(item)
+                leftWeight += weight
+            } else {
+                right.append(item)
+                rightWeight += weight
+            }
+        }
+        return (left, right)
+    }
+
+    private var masonryBoardGrid: some View {
+        let (leftItems, rightItems) = boardCardColumns
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(leftItems) { item in
+                    boardCardView(item)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(rightItems) { item in
+                    boardCardView(item)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    @ViewBuilder
+    private func boardCardView(_ item: BoardCardItem) -> some View {
+        switch item {
+        case .pin(let pin):
+            PinCard(
+                pin: pin,
+                onSelect: { selectedPin = pin },
+                onTogglePinned: { pinboard.togglePinned(pin.id) },
+                onRemove: {
+                    if selectedPin?.id == pin.id { selectedPin = nil }
+                    pinboard.removePin(pin.id)
+                }
+            )
+        case .goals:
+            GoalsSnapshotCard(
+                goals: Array(activeGoals.prefix(4)),
+                onToggleStep: { goalID, stepID in
+                    goals.toggleStep(goalID: goalID, stepID: stepID)
+                },
+                onOpenGoals: onOpenGoals
+            )
+        case .routines:
+            RoutinesSnapshotCard(
+                routines: Array(workbench.routines.prefix(4)),
+                onOpenRoutines: onOpenRoutines
             )
         }
     }
@@ -266,12 +327,11 @@ struct HomePinboardView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if !pin.body.isEmpty {
-                Text(pin.body)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(BrianTheme.ink.opacity(0.88))
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                MarkdownText(
+                    text: pin.body,
+                    fontSize: 14.5,
+                    foregroundColor: BrianTheme.ink.opacity(0.88)
+                )
             }
         }
         .padding(22)
@@ -386,13 +446,14 @@ private struct PinCard: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !pin.body.isEmpty {
-                        Text(pin.body)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(BrianTheme.secondaryInk)
-                            .multilineTextAlignment(.leading)
-                            .lineSpacing(2.5)
-                            .lineLimit(7)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MarkdownText(
+                            text: pin.body,
+                            fontSize: 12.5,
+                            foregroundColor: BrianTheme.secondaryInk,
+                            compact: true,
+                            maxBlocks: 6,
+                            selectable: false
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
