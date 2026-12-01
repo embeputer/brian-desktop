@@ -29,6 +29,9 @@ struct BrianIcon: View {
         case expand
         case windowFloat
         case arrowLeft
+        case arrowRight
+        case laptop
+        case server
         case refresh
         case info
     }
@@ -312,6 +315,31 @@ struct BrianIcon: View {
                 p.addLine(to: CGPoint(x: 6, y: 12))
                 p.addLine(to: CGPoint(x: 11.5, y: 17.5))
                 ctx.stroke(p, with: .foreground, style: style)
+
+            case .arrowRight:
+                var p = Path()
+                p.move(to: CGPoint(x: 6, y: 12))
+                p.addLine(to: CGPoint(x: 18, y: 12))
+                p.move(to: CGPoint(x: 12.5, y: 6.5))
+                p.addLine(to: CGPoint(x: 18, y: 12))
+                p.addLine(to: CGPoint(x: 12.5, y: 17.5))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .laptop:
+                let screen = Path(roundedRect: CGRect(x: 4.5, y: 5, width: 15, height: 10.5), cornerRadius: 2)
+                ctx.stroke(screen, with: .foreground, style: style)
+                var base = Path()
+                base.move(to: CGPoint(x: 2.5, y: 18.5))
+                base.addLine(to: CGPoint(x: 21.5, y: 18.5))
+                ctx.stroke(base, with: .foreground, style: style)
+
+            case .server:
+                let top = Path(roundedRect: CGRect(x: 3.5, y: 4.5, width: 17, height: 6), cornerRadius: 2)
+                let bot = Path(roundedRect: CGRect(x: 3.5, y: 13.5, width: 17, height: 6), cornerRadius: 2)
+                ctx.stroke(top, with: .foreground, style: style)
+                ctx.stroke(bot, with: .foreground, style: style)
+                ctx.fill(Path(ellipseIn: CGRect(x: 6.2, y: 6.5, width: 2, height: 2)), with: .foreground)
+                ctx.fill(Path(ellipseIn: CGRect(x: 6.2, y: 15.5, width: 2, height: 2)), with: .foreground)
 
             case .refresh:
                 var arc = Path()

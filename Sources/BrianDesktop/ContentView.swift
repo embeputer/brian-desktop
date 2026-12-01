@@ -36,20 +36,36 @@ struct ContentView: View {
     @AppStorage(AppearancePreference.blurKey) private var blur = AppearancePreference.defaultBlur
 
     var body: some View {
-        Group {
+        ZStack {
             switch model.launchStep {
             case .welcome:
-                WelcomeView(onContinue: model.continueFromWelcome)
+                WelcomeView {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                        model.continueFromWelcome()
+                    }
+                }
+                .transition(.asymmetric(
+                    insertion: .opacity,
+                    removal: .opacity.combined(with: .scale(scale: 0.97))
+                ))
             case .setup:
                 SetupView(model: model)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .trailing)),
+                        removal: .opacity.combined(with: .scale(scale: 0.97))
+                    ))
             case .ready:
                 if model.needsConversationalSetup {
                     ConversationalSetupView(model: model)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 } else {
                     workspace
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.launchStep)
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.needsConversationalSetup)
         .frame(minWidth: 820, minHeight: 560)
         .tint(BrianTheme.accent)
         .background(WindowTransparency(solid: solidWindow, blur: appliedBlur))
@@ -432,6 +448,8 @@ struct ContentView: View {
                 AgentSectionPage(model: model, workbench: model.workbench, section: section)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: destination)
+        .animation(.easeInOut(duration: 0.2), value: brianTabMode)
     }
 
     private var canvasTopBar: some View {

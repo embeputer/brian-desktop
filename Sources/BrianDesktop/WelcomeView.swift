@@ -5,57 +5,84 @@ import SwiftUI
 
 struct WelcomeView: View {
     let onContinue: () -> Void
+    @ObservedObject private var blobStore = BrianBlobStore.shared
+    @State private var appeared = false
+    @State private var hoveringContinue = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 28)
-            VStack(spacing: 22) {
-                AppMark()
-                VStack(spacing: 10) {
-                    Text("Brian")
-                        .font(NewSpiritFont.font(size: 72))
-                        .foregroundStyle(.black)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("One agent for work, school, and life.")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.black)
-                        .multilineTextAlignment(.center)
+        ZStack {
+            BrianTheme.canvas
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 40)
+
+                VStack(spacing: 24) {
+                    BrianBlobView(
+                        shape: blobStore.shape,
+                        color: blobStore.color,
+                        size: 92,
+                        state: .idle
+                    )
+                    .shadow(color: blobStore.color.fill.opacity(0.24), radius: 22, y: 10)
+                    .scaleEffect(appeared ? 1 : 0.88)
+                    .opacity(appeared ? 1 : 0)
+
+                    VStack(spacing: 10) {
+                        Text(blobStore.displayName)
+                            .font(NewSpiritFont.font(size: 46))
+                            .foregroundStyle(BrianTheme.ink)
+                            .accessibilityAddTraits(.isHeader)
+
+                        Text("Your personal agent for work, school, and life.")
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 360)
+                    }
+                    .offset(y: appeared ? 0 : 10)
+                    .opacity(appeared ? 1 : 0)
+
+                    Button(action: onContinue) {
+                        HStack(spacing: 8) {
+                            Text("Continue")
+                            BrianIcon(kind: .arrowRight, size: 15, strokeWidth: 1.9)
+                                .offset(x: hoveringContinue ? 2 : 0)
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 12)
+                        .background(
+                            BrianTheme.accent.opacity(hoveringContinue ? 0.88 : 1),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            hoveringContinue = hovering
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityLabel("Continue")
+                    .padding(.top, 8)
+                    .offset(y: appeared ? 0 : 12)
+                    .opacity(appeared ? 1 : 0)
                 }
+
+                Spacer(minLength: 40)
             }
-            Spacer(minLength: 28)
-            footer
+            .padding(.horizontal, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(.light)
-        .onAppear { NewSpiritFont.registerBundledFonts() }
-    }
-
-    private var footer: some View {
-        HStack {
-            Spacer()
-            Button(action: onContinue) {
-                HStack(spacing: 12) {
-                    Text("Continue")
-                    Image(systemName: "arrow.right")
-                }
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 36)
-                .padding(.vertical, 18)
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onAppear {
+            NewSpiritFont.registerBundledFonts()
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.84)) {
+                appeared = true
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.defaultAction)
-            .accessibilityLabel("Continue")
-            Spacer()
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 16)
-        .padding(.bottom, 22)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color.black.opacity(0.08))
-                .frame(height: 1)
         }
     }
 }
@@ -101,14 +128,6 @@ enum NewSpiritFont {
             includingPropertiesForKeys: nil
         ) else { return [] }
         return items.filter { ["otf", "ttf", "otc", "ttc"].contains($0.pathExtension.lowercased()) }
-    }
-}
-
-private struct AppMark: View {
-    var body: some View {
-        BrianMark(size: 88, framed: true)
-            .shadow(color: Color.black.opacity(0.18), radius: 16, y: 8)
-            .accessibilityHidden(true)
     }
 }
 #endif
