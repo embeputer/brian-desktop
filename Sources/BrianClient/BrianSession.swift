@@ -164,6 +164,7 @@ public final class BrianSession {
         try requireRunning()
         try write(type: "switch_session", fields: ["sessionPath": sessionPath])
         try reloadSessionRecords()
+        try write(type: "get_fork_messages", fields: [:])
     }
 
     public func setSessionName(_ name: String) throws {
