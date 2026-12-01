@@ -443,6 +443,7 @@ final class DesktopModel: ObservableObject {
         stopSessions()
         let environment = ProcessInfo.processInfo.environment
         let configuration: BrianLaunchConfiguration
+        var openedSavedSession = false
         if let raw = environment["BRIAN_ARGS"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             configuration = BrianLaunchConfiguration.fromEnvironment(
                 executableURL: executable,
@@ -450,9 +451,16 @@ final class DesktopModel: ObservableObject {
                 workingDirectory: workingDirectory
             )
         } else {
+            var extraArgs: [String] = []
+            if let pending = pendingSessionFileToOpen,
+               FileManager.default.fileExists(atPath: pending) {
+                extraArgs = ["--session", pending]
+                pendingSessionFileToOpen = nil
+                openedSavedSession = true
+            }
             configuration = BrianLaunchConfiguration.rpcChild(
                 executableURL: executable,
-                extraArguments: [],
+                extraArguments: extraArgs,
                 workingDirectory: workingDirectory
             )
         }
@@ -465,6 +473,9 @@ final class DesktopModel: ObservableObject {
         do {
             try session.start()
             try session.refreshCapabilities()
+            if openedSavedSession {
+                try session.loadMessages()
+            }
         } catch {
             publish(session.snapshot)
         }

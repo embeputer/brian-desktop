@@ -129,6 +129,11 @@ public final class BrianSession {
         try write(type: "get_fork_messages", fields: [:])
     }
 
+    public func loadMessages() throws {
+        try requireRunning()
+        try write(type: "get_messages", fields: [:])
+    }
+
     public func setModel(provider: String, modelID: String) throws {
         let providerID = provider.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
