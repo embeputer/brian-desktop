@@ -1,12 +1,11 @@
-# Every push (any branch or v* tag), pull request, and manual dispatch runs tests,
-# builds Brian.app and Brian.dmg, and uploads both as workflow artifacts.
-# A v* tag push also publishes a GitHub Release with Brian.dmg and appcast.json.
+# Every push (any branch or v* tag) and pull request runs tests, builds Brian.app
+# and Brian.dmg, and uploads both as workflow artifacts. A v* tag push also
+# publishes a GitHub Release with Brian.dmg and appcast.json.
 
 name: macOS
 
 on:
   pull_request:
-  workflow_dispatch:
   push:
     branches:
       - "**"
