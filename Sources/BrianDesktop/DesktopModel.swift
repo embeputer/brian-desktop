@@ -10,6 +10,7 @@ final class DesktopModel: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var isChoosingConnection = false
     @Published var needsConversationalSetup = false
+    @Published private(set) var isUsingRemoteRpc = false
     @Published var setupError: String?
     @Published var prompt = ""
     @Published var executablePath = ""
@@ -56,7 +57,12 @@ final class DesktopModel: ObservableObject {
             self?.home.importNightlyDreamRuns(catalog.routineRuns, routines: catalog.routines)
         }
         workbench.onSkillsChanged = { [weak self] in
-            guard let self, self.settings?.mode != .remote, !self.executablePath.isEmpty, self.snapshot.phase != .streaming else { return }
+            guard let self, self.hasRpc, self.snapshot.phase != .streaming else { return }
+            if self.settings?.mode == .remote {
+                self.refreshSurface()
+                return
+            }
+            guard !self.executablePath.isEmpty else { return }
             self.pendingSessionFileToOpen = self.snapshot.sessionFile ?? (self.activeProjectID != nil ? self.activeProject?.sessionFile : self.homeSessionFile)
             self.openRPC(executable: URL(fileURLWithPath: self.executablePath))
         }
@@ -227,7 +233,10 @@ final class DesktopModel: ObservableObject {
         }
     }
 
-    /// Whether prompts can carry images. Only the local RPC session takes them.
+    /// Whether a full RPC session (local or remote SSE/RPC bridge) is active.
+    var hasRpc: Bool { rpc != nil }
+
+    /// Whether prompts can carry images. Available whenever an RPC session is active (local or remote).
     var supportsImages: Bool { rpc != nil }
 
     /// Whether follow-up prompts can be steered while a turn is already streaming.
@@ -272,12 +281,13 @@ final class DesktopModel: ObservableObject {
     }
 
     func refreshSurface() {
+        if rpc != nil {
+            performRPC { try $0.refreshCapabilities() }
+        }
         if settings?.mode == .remote {
             workbench.reload(executablePath: "", workingDirectory: workingDirectory)
             serve?.fetchStatus()
-            return
         }
-        performRPC { try $0.refreshCapabilities() }
     }
 
     func useModel(provider: String, modelID: String) {
@@ -625,6 +635,9 @@ final class DesktopModel: ObservableObject {
                 if summary.isSetUp == false && !self.dismissedConversationalSetup {
                     self.needsConversationalSetup = true
                 }
+                if summary.rpcSupported == true && self.rpc == nil {
+                    self.openRemoteRPC(endpoint)
+                }
             }
         }
         serve = session
@@ -633,11 +646,45 @@ final class DesktopModel: ObservableObject {
         workbench.reload(executablePath: "", workingDirectory: workingDirectory)
     }
 
+    private func openRemoteRPC(_ endpoint: ServeEndpoint) {
+        serve?.stop()
+        serve = nil
+        let session = BrianSession(remoteEndpoint: endpoint)
+        session.surfacesDialogs = true
+        session.onChange = { [weak self] snapshot in
+            self?.publish(snapshot)
+        }
+        rpc = session
+        isUsingRemoteRpc = true
+        do {
+            try session.start()
+        } catch {
+            isUsingRemoteRpc = false
+            publish(SessionSnapshot(
+                phase: .failed(error.localizedDescription),
+                messages: [],
+                statusLine: error.localizedDescription,
+                stderr: "",
+                modelLabel: "",
+                sessionID: "",
+                sessionName: "",
+                sessionFile: nil,
+                thinkingLevel: "",
+                commands: [],
+                models: [],
+                thinkingLevels: [],
+                forkPoints: [],
+                remoteSummary: nil
+            ))
+        }
+    }
+
     private func stopSessions() {
         rpc?.stop()
         serve?.stop()
         rpc = nil
         serve = nil
+        isUsingRemoteRpc = false
     }
 
     private func performRPC(_ body: (BrianSession) throws -> Void) {

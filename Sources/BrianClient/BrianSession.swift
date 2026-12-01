@@ -23,6 +23,16 @@ public final class BrianSession {
         self.init(configuration: configuration, transport: ProcessRpcTransport(configuration: configuration))
     }
 
+    public convenience init(remoteEndpoint: ServeEndpoint) {
+        let placeholder = BrianLaunchConfiguration(
+            executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: [],
+            workingDirectory: nil,
+            extraEnvironment: [:]
+        )
+        self.init(configuration: placeholder, transport: RemoteRpcTransport(endpoint: remoteEndpoint))
+    }
+
     deinit {
         stop()
     }

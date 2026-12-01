@@ -12,7 +12,7 @@ struct QuickChatView: View {
     @ObservedObject private var blobStore = BrianBlobStore.shared
     @FocusState private var focused: Bool
 
-    private var isRemote: Bool { model.settings?.mode == .remote }
+    private var supportsRpc: Bool { model.hasRpc }
     private var isStreaming: Bool { model.snapshot.phase == .streaming }
     private var isWorking: Bool { isStreaming || controller.voice.isListening }
 
@@ -238,7 +238,7 @@ struct QuickChatView: View {
 
     @ViewBuilder
     private var chips: some View {
-        let showShot = !isRemote && (controller.screenshot != nil || controller.isCapturing)
+        let showShot = model.supportsImages && (controller.screenshot != nil || controller.isCapturing)
         if showShot || controller.notice != nil {
             HStack(spacing: 8) {
                 if showShot {
@@ -297,7 +297,7 @@ struct QuickChatView: View {
     // MARK: - Slash Suggestions & Composer
 
     private var slashMatches: [SlashCommand] {
-        guard !isRemote else { return [] }
+        guard supportsRpc else { return [] }
         return SlashSuggestions.matches(for: controller.draft, in: model.snapshot.commands)
     }
 

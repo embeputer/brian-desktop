@@ -102,7 +102,7 @@ struct ContentView: View {
             model.stop()
         }
         .onChange(of: model.snapshot.phase) { oldPhase, newPhase in
-            if oldPhase == .streaming && newPhase == .ready && model.settings?.mode != .remote {
+            if oldPhase == .streaming && newPhase == .ready && model.hasRpc {
                 model.refreshSurface()
             }
         }
@@ -344,7 +344,7 @@ struct ContentView: View {
                                     .fill(statusColor)
                                     .frame(width: 6, height: 6)
                             }
-                            Text(model.settings?.mode == .remote ? "Remote" : "Local RPC")
+                            Text(model.settings?.mode == .remote ? (model.isUsingRemoteRpc ? "Remote RPC" : "Remote") : "Local RPC")
                                 .font(.system(size: 11))
                                 .foregroundStyle(BrianTheme.secondaryInk)
                         }
@@ -617,7 +617,7 @@ struct ContentView: View {
                         MessageRow(
                             message: message,
                             forkEntryID: forkEntryID(forMessageAt: index),
-                            canFork: model.snapshot.canSend && model.settings?.mode != .remote,
+                            canFork: model.snapshot.canSend && model.hasRpc,
                             onFork: { entryID in
                                 model.forkSession(entryID: entryID)
                             }
@@ -661,7 +661,7 @@ struct ContentView: View {
     // MARK: - Slash Suggestions
 
     private var slashMatches: [SlashCommand] {
-        guard model.settings?.mode != .remote else { return [] }
+        guard model.hasRpc else { return [] }
         return SlashSuggestions.matches(for: model.prompt, in: model.snapshot.commands)
     }
 
@@ -740,7 +740,7 @@ struct ContentView: View {
                 .padding(.top, 2)
 
             HStack(spacing: 8) {
-                if model.settings?.mode != .remote {
+                if model.hasRpc {
                     SubtleIconButton(icon: .plus, label: "Slash commands") {
                         if !model.prompt.hasPrefix("/") {
                             model.prompt = "/"
@@ -883,7 +883,7 @@ struct ContentView: View {
     @ViewBuilder
     private var modelPicker: some View {
         let label = shortModelLabel
-        if model.settings?.mode != .remote && !model.snapshot.models.isEmpty {
+        if model.hasRpc && !model.snapshot.models.isEmpty {
             Menu {
                 ForEach(model.snapshot.models) { choice in
                     Button {

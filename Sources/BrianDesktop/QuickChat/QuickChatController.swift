@@ -142,7 +142,7 @@ final class QuickChatController: ObservableObject {
     // MARK: attachments
 
     private func captureScreenshot() {
-        guard model.settings?.mode != .remote else { return }
+        guard model.supportsImages else { return }
         guard ScreenGrab.allowed else {
             ScreenGrab.requestAccess()
             notice = "Allow Screen Recording to attach screenshots."

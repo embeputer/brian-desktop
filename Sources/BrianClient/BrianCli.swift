@@ -738,13 +738,22 @@ public struct ServeStatusSummary: Equatable, Sendable {
     public var pendingDrafts: Int
     public var line: String
     public var isSetUp: Bool?
+    public var rpcSupported: Bool?
 
-    public init(routines: Int, beeperConnected: Bool, pendingDrafts: Int, line: String, isSetUp: Bool? = nil) {
+    public init(
+        routines: Int,
+        beeperConnected: Bool,
+        pendingDrafts: Int,
+        line: String,
+        isSetUp: Bool? = nil,
+        rpcSupported: Bool? = nil
+    ) {
         self.routines = routines
         self.beeperConnected = beeperConnected
         self.pendingDrafts = pendingDrafts
         self.line = line
         self.isSetUp = isSetUp
+        self.rpcSupported = rpcSupported
     }
 
     public static func parse(_ data: Data) -> ServeStatusSummary? {
@@ -756,7 +765,15 @@ public struct ServeStatusSummary: Equatable, Sendable {
         let beeper = JSONLookup.bool(object["beeperConnected"]) ?? false
         let drafts = JSONLookup.int(object["pendingDrafts"]) ?? 0
         let isSetUp = JSONLookup.bool(object["isSetUp"])
+        let rpcSupported = JSONLookup.bool(object["rpcSupported"])
         let line = "\(routines) routines · Beeper \(beeper ? "connected" : "not connected") · \(drafts) drafts"
-        return ServeStatusSummary(routines: routines, beeperConnected: beeper, pendingDrafts: drafts, line: line, isSetUp: isSetUp)
+        return ServeStatusSummary(
+            routines: routines,
+            beeperConnected: beeper,
+            pendingDrafts: drafts,
+            line: line,
+            isSetUp: isSetUp,
+            rpcSupported: rpcSupported
+        )
     }
 }
