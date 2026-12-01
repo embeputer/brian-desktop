@@ -664,17 +664,87 @@ public final class BrianCliClient {
     }
 }
 
+public final class RemoteServeCommandRunner: DirectoryCommandRunning, @unchecked Sendable {
+    public let endpoint: ServeEndpoint
+    public let timeout: TimeInterval
+    private let session: URLSession
+
+    public init(endpoint: ServeEndpoint, timeout: TimeInterval = 60, session: URLSession = .shared) {
+        self.endpoint = endpoint
+        self.timeout = timeout
+        self.session = session
+    }
+
+    public func run(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String],
+        currentDirectory: URL?
+    ) throws -> CommandOutput {
+        guard endpoint.protectsToken else {
+            throw BrianClientError(message: ServeAddress.cleartextRemoteMessage)
+        }
+        var request = URLRequest(url: endpoint.url(path: "/v1/cli"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["args": arguments])
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var capturedData: Data?
+        var capturedResponse: HTTPURLResponse?
+        var capturedError: Error?
+
+        let task = session.dataTask(with: request) { data, response, error in
+            capturedData = data
+            capturedResponse = response as? HTTPURLResponse
+            capturedError = error
+            semaphore.signal()
+        }
+        task.resume()
+        _ = semaphore.wait(timeout: .now() + timeout + 5)
+
+        if let error = capturedError {
+            throw BrianClientError(message: error.localizedDescription)
+        }
+        let statusCode = capturedResponse?.statusCode ?? 0
+        let data = capturedData ?? Data()
+        if statusCode == 404 {
+            return CommandOutput(
+                status: 1,
+                stdout: "",
+                stderr: "Remote server needs brian 0.2.5+ for this feature (run `brian update && brian wake` on your server)."
+            )
+        }
+        if statusCode == 401 {
+            return CommandOutput(status: 1, stdout: "", stderr: "The remote server rejected the access token.")
+        }
+        if let object = JSONLookup.object(from: data), statusCode == 200 {
+            let exitStatus = Int32(JSONLookup.int(object["status"]) ?? 1)
+            let stdout = JSONLookup.string(object["stdout"]) ?? ""
+            let stderr = JSONLookup.string(object["stderr"]) ?? ""
+            return CommandOutput(status: exitStatus, stdout: stdout, stderr: stderr)
+        }
+        let message = JSONLookup.object(from: data).flatMap { JSONLookup.string($0["error"]) }
+            ?? "Remote server returned HTTP \(statusCode)."
+        return CommandOutput(status: 1, stdout: "", stderr: message)
+    }
+}
+
 public struct ServeStatusSummary: Equatable, Sendable {
     public var routines: Int
     public var beeperConnected: Bool
     public var pendingDrafts: Int
     public var line: String
+    public var isSetUp: Bool?
 
-    public init(routines: Int, beeperConnected: Bool, pendingDrafts: Int, line: String) {
+    public init(routines: Int, beeperConnected: Bool, pendingDrafts: Int, line: String, isSetUp: Bool? = nil) {
         self.routines = routines
         self.beeperConnected = beeperConnected
         self.pendingDrafts = pendingDrafts
         self.line = line
+        self.isSetUp = isSetUp
     }
 
     public static func parse(_ data: Data) -> ServeStatusSummary? {
@@ -685,7 +755,8 @@ public struct ServeStatusSummary: Equatable, Sendable {
         let routines = JSONLookup.int(object["routines"]) ?? 0
         let beeper = JSONLookup.bool(object["beeperConnected"]) ?? false
         let drafts = JSONLookup.int(object["pendingDrafts"]) ?? 0
+        let isSetUp = JSONLookup.bool(object["isSetUp"])
         let line = "\(routines) routines · Beeper \(beeper ? "connected" : "not connected") · \(drafts) drafts"
-        return ServeStatusSummary(routines: routines, beeperConnected: beeper, pendingDrafts: drafts, line: line)
+        return ServeStatusSummary(routines: routines, beeperConnected: beeper, pendingDrafts: drafts, line: line, isSetUp: isSetUp)
     }
 }

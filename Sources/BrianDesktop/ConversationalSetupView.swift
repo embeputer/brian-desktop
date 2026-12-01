@@ -139,15 +139,18 @@ final class ConversationalSetupState: ObservableObject {
 
     func refreshProviderAuth(model: DesktopModel) {
         let executablePath = model.executablePath
-        guard !executablePath.isEmpty else { return }
+        let remoteEndpoint = model.workbench.remoteEndpoint
+        guard remoteEndpoint != nil || !executablePath.isEmpty else { return }
         let workingDirectory = URL(fileURLWithPath: model.workingDirectoryPath)
         let environment = ProcessInfo.processInfo.environment
         DispatchQueue.global(qos: .userInitiated).async {
+            let runner: DirectoryCommandRunning = remoteEndpoint.map { RemoteServeCommandRunner(endpoint: $0) }
+                ?? ProcessCommandRunner()
             let client = BrianCliClient(
-                executable: URL(fileURLWithPath: executablePath),
+                executable: URL(fileURLWithPath: remoteEndpoint != nil ? "/usr/bin/env" : executablePath),
                 workingDirectory: workingDirectory,
                 environment: environment,
-                runner: ProcessCommandRunner()
+                runner: runner
             )
             var found: Set<String> = []
             for provider in BrianCli.connectionProviders {
@@ -178,7 +181,7 @@ final class ConversationalSetupState: ObservableObject {
         }
     }
 
-    func finishProviderStep() {
+    func finishProviderStep(model: DesktopModel) {
         stopPollingAuth()
         waitingForProvider = nil
         let label: String
@@ -192,6 +195,11 @@ final class ConversationalSetupState: ObservableObject {
             label = "Skip for now"
         }
         messages.append(ConversationalSetupMessage(role: .user, text: label))
+        if model.workbench.remoteEndpoint != nil {
+            wakeChoice = false
+            runSetup(model: model)
+            return
+        }
         step = .wake
         messages.append(ConversationalSetupMessage(
             role: .brian,
@@ -265,15 +273,18 @@ final class ConversationalSetupState: ObservableObject {
             wake: wakeChoice
         )
         let executablePath = model.executablePath
+        let remoteEndpoint = model.workbench.remoteEndpoint
         let workingDirectory = URL(fileURLWithPath: model.workingDirectoryPath)
         let environment = ProcessInfo.processInfo.environment
 
         DispatchQueue.global(qos: .userInitiated).async {
+            let runner: DirectoryCommandRunning = remoteEndpoint.map { RemoteServeCommandRunner(endpoint: $0) }
+                ?? ProcessCommandRunner()
             let client = BrianCliClient(
-                executable: URL(fileURLWithPath: executablePath),
+                executable: URL(fileURLWithPath: remoteEndpoint != nil ? "/usr/bin/env" : executablePath),
                 workingDirectory: workingDirectory,
                 environment: environment,
-                runner: ProcessCommandRunner()
+                runner: runner
             )
             let result = Result { try client.run(command) }
             DispatchQueue.main.async { [weak self] in
@@ -358,7 +369,7 @@ struct ConversationalSetupView: View {
                                         state.startProviderSignIn(nil, model: model)
                                     }
                                     BrianSecondaryButton(title: state.connectedProviders.isEmpty ? "Skip for now" : "Continue") {
-                                        state.finishProviderStep()
+                                        state.finishProviderStep(model: model)
                                     }
                                 }
                                 if state.waitingForProvider != nil {

@@ -272,6 +272,11 @@ final class DesktopModel: ObservableObject {
     }
 
     func refreshSurface() {
+        if settings?.mode == .remote {
+            workbench.reload(executablePath: "", workingDirectory: workingDirectory)
+            serve?.fetchStatus()
+            return
+        }
         performRPC { try $0.refreshCapabilities() }
     }
 
@@ -452,6 +457,11 @@ final class DesktopModel: ObservableObject {
         needsConversationalSetup = false
     }
 
+    func openConversationalSetup() {
+        dismissedConversationalSetup = false
+        needsConversationalSetup = true
+    }
+
     func runDreamNow() {
         guard !home.isDreaming, !home.isScouting else { return }
         let prompt = HomePinboardStore.dreamPrompt(activeGoals: goals.goals)
@@ -476,7 +486,7 @@ final class DesktopModel: ObservableObject {
 
     func setProactiveScoutingEnabled(_ enabled: Bool) {
         home.proactiveScoutingEnabled = enabled
-        guard settings?.mode != .remote, !executablePath.isEmpty else { return }
+        guard workbench.remoteEndpoint != nil || !executablePath.isEmpty else { return }
         let routinePrompt = HomePinboardStore.proactiveScoutRoutinePrompt
         let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
         if enabled {
@@ -499,6 +509,7 @@ final class DesktopModel: ObservableObject {
 
     func resetDesktop() {
         stopSessions()
+        workbench.remoteEndpoint = nil
         remoteProbeGeneration += 1
         isProbingRemote = false
         store.reset()
@@ -537,7 +548,7 @@ final class DesktopModel: ObservableObject {
 
     func setNightlyDreamEnabled(_ enabled: Bool) {
         home.nightlyDreamEnabled = enabled
-        guard settings?.mode != .remote, !executablePath.isEmpty else { return }
+        guard workbench.remoteEndpoint != nil || !executablePath.isEmpty else { return }
         let routinePrompt = HomePinboardStore.nightlyDreamRoutinePrompt
         let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
         if enabled {
@@ -560,6 +571,7 @@ final class DesktopModel: ObservableObject {
 
     private func openRPC(executable: URL) {
         stopSessions()
+        workbench.remoteEndpoint = nil
         let environment = ProcessInfo.processInfo.environment
         let configuration: BrianLaunchConfiguration
         var openedSavedSession = false
@@ -602,13 +614,23 @@ final class DesktopModel: ObservableObject {
 
     private func openServe(_ endpoint: ServeEndpoint) {
         stopSessions()
+        workbench.remoteEndpoint = endpoint
         let session = ServeSession(endpoint: endpoint)
         session.onChange = { [weak self] snapshot in
             self?.publish(snapshot)
         }
+        session.onStatusSummary = { [weak self] summary in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if summary.isSetUp == false && !self.dismissedConversationalSetup {
+                    self.needsConversationalSetup = true
+                }
+            }
+        }
         serve = session
         session.connect()
         session.fetchStatus()
+        workbench.reload(executablePath: "", workingDirectory: workingDirectory)
     }
 
     private func stopSessions() {

@@ -51,6 +51,7 @@ private final class URLSessionTaskBox: ServeTask {
 public final class ServeSession {
     public private(set) var snapshot: SessionSnapshot
     public var onChange: ((SessionSnapshot) -> Void)?
+    public var onStatusSummary: ((ServeStatusSummary) -> Void)?
 
     private let endpoint: ServeEndpoint
     private let transport: ServeTransport
@@ -236,6 +237,7 @@ public final class ServeSession {
         case .success(let (status, data)):
             if status == 200, let summary = ServeStatusSummary.parse(data) {
                 mutate { $0.noteRemoteSummary(summary.line) }
+                onStatusSummary?(summary)
                 return
             }
             let fallback = status == 401 ? "The access token was rejected." : "brian serve did not return /v1/status."

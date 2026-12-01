@@ -217,31 +217,29 @@ struct ContentView: View {
             // Navigation items mapped to Brian's native features
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    if model.settings?.mode != .remote {
-                        SidebarNavRow(
-                            title: "Memory",
-                            icon: .memory,
-                            selected: destination == .section(.memory)
-                        ) { destination = .section(.memory) }
+                    SidebarNavRow(
+                        title: "Memory",
+                        icon: .memory,
+                        selected: destination == .section(.memory)
+                    ) { destination = .section(.memory) }
 
-                        SidebarNavRow(
-                            title: "Goals",
-                            icon: .goals,
-                            selected: destination == .goals
-                        ) { destination = .goals }
+                    SidebarNavRow(
+                        title: "Goals",
+                        icon: .goals,
+                        selected: destination == .goals
+                    ) { destination = .goals }
 
-                        SidebarNavRow(
-                            title: "Routines",
-                            icon: .routines,
-                            selected: destination == .section(.routines)
-                        ) { destination = .section(.routines) }
+                    SidebarNavRow(
+                        title: "Routines",
+                        icon: .routines,
+                        selected: destination == .section(.routines)
+                    ) { destination = .section(.routines) }
 
-                        SidebarNavRow(
-                            title: "Integrations",
-                            icon: .integrations,
-                            selected: destination == .integrations
-                        ) { destination = .integrations }
-                    }
+                    SidebarNavRow(
+                        title: "Integrations",
+                        icon: .integrations,
+                        selected: destination == .integrations
+                    ) { destination = .integrations }
 
                     // Focused Projects (each backed by its own folder + continuous session)
                     if model.settings?.mode != .remote {

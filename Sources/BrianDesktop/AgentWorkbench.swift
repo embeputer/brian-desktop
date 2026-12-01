@@ -17,6 +17,7 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var notice = ""
     @Published private(set) var busy = false
 
+    var remoteEndpoint: ServeEndpoint?
     var onCatalogLoaded: ((BrianCatalog) -> Void)?
     var onSkillsChanged: (() -> Void)?
 
@@ -37,7 +38,8 @@ final class AgentWorkbench: ObservableObject {
         workingDirectory: URL
     ) {
         let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else {
+        let endpoint = remoteEndpoint
+        guard endpoint != nil || !path.isEmpty else {
             notice = "Brian is not running on this Mac."
             return
         }
@@ -45,7 +47,7 @@ final class AgentWorkbench: ObservableObject {
         busy = true
         let environment = ProcessInfo.processInfo.environment
         DispatchQueue.global(qos: .userInitiated).async {
-            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
             var commandNotice: String?
             do {
                 let output = try client.run(.skillNew(name: id, description: description))
@@ -54,7 +56,8 @@ final class AgentWorkbench: ObservableObject {
                 commandNotice = error.localizedDescription
             }
             var catalog = client.loadCatalog()
-            if let skill = catalog.skills.first(where: { $0.name.lowercased() == id.lowercased() }),
+            if endpoint == nil,
+               let skill = catalog.skills.first(where: { $0.name.lowercased() == id.lowercased() }),
                !skill.filePath.isEmpty
             {
                 let escapedDescription = description
@@ -89,7 +92,8 @@ final class AgentWorkbench: ObservableObject {
 
     func searchMemory(text: String, executablePath: String, workingDirectory: URL) {
         let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else {
+        let endpoint = remoteEndpoint
+        guard endpoint != nil || !path.isEmpty else {
             notice = "Brian is not running on this Mac."
             return
         }
@@ -97,7 +101,7 @@ final class AgentWorkbench: ObservableObject {
         busy = true
         let environment = ProcessInfo.processInfo.environment
         DispatchQueue.global(qos: .userInitiated).async {
-            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
             let result = Result { try client.run(.memorySearch(text: text)) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -127,7 +131,8 @@ final class AgentWorkbench: ObservableObject {
         reloadAfter: Bool
     ) {
         let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else {
+        let endpoint = remoteEndpoint
+        guard endpoint != nil || !path.isEmpty else {
             notice = "Brian is not running on this Mac."
             return
         }
@@ -142,7 +147,7 @@ final class AgentWorkbench: ObservableObject {
             mutatesSkills = false
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
             var commandNotice: String?
             if let command {
                 do {
@@ -185,8 +190,21 @@ final class AgentWorkbench: ObservableObject {
         notice = lines.joined(separator: "\n")
     }
 
-    private static func client(path: String, workingDirectory: URL, environment: [String: String]) -> BrianCliClient {
-        BrianCliClient(
+    private static func client(
+        path: String,
+        workingDirectory: URL,
+        environment: [String: String],
+        remoteEndpoint: ServeEndpoint?
+    ) -> BrianCliClient {
+        if let remoteEndpoint {
+            return BrianCliClient(
+                executable: URL(fileURLWithPath: "/usr/bin/env"),
+                workingDirectory: workingDirectory,
+                environment: environment,
+                runner: RemoteServeCommandRunner(endpoint: remoteEndpoint)
+            )
+        }
+        return BrianCliClient(
             executable: URL(fileURLWithPath: path),
             workingDirectory: workingDirectory,
             environment: environment,

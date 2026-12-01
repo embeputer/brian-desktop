@@ -60,6 +60,23 @@ private struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Setup") {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Conversational setup")
+                            .font(.headline)
+                        Text("Run the guided setup chat to configure your profile, voice, and memory vault.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Run Setup Chat…") {
+                        model.openConversationalSetup()
+                    }
+                    .disabled(model.launchStep != .ready)
+                }
+            }
             Section("Reset") {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -78,7 +95,7 @@ private struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 180)
+        .frame(width: 440, height: 250)
         .alert("Reset Brian Desktop?", isPresented: $confirmReset) {
             Button("Cancel", role: .cancel) {}
             Button("Reset Brian Desktop", role: .destructive) {
