@@ -116,10 +116,11 @@ else
 fi
 
 if [[ "$event" == "workflow_dispatch" ]]; then
-	existing_sha="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null || true)"
-	if [[ -n "$existing_sha" ]]; then
+	if existing_sha="$(gh api "/repos/${repo}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null)" && [[ "$existing_sha" =~ ^[0-9a-f]{40}$ ]]; then
 		# Dereference annotated tags to their commit SHA if needed.
-		commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null || echo "$existing_sha")"
+		if ! commit_sha="$(gh api "/repos/${repo}/git/tags/${existing_sha}" --jq '.object.sha' 2>/dev/null)" || [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
+			commit_sha="$existing_sha"
+		fi
 		if [[ "$commit_sha" != "${GITHUB_SHA:-}" ]]; then
 			echo "Tag ${tag} already points to ${commit_sha}, not ${GITHUB_SHA:-unset}. Choose a new release_tag." >&2
 			exit 1
