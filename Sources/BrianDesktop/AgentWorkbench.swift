@@ -18,6 +18,7 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var busy = false
 
     var onCatalogLoaded: ((BrianCatalog) -> Void)?
+    var onSkillsChanged: (() -> Void)?
 
     func reload(executablePath: String, workingDirectory: URL) {
         run(nil, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
@@ -77,7 +78,7 @@ final class AgentWorkbench: ObservableObject {
                 }
             }
             DispatchQueue.main.async { [weak self] in
-                self?.apply(catalog: catalog, commandNotice: commandNotice)
+                self?.apply(catalog: catalog, commandNotice: commandNotice, skillsChanged: true)
             }
         }
     }
@@ -133,6 +134,13 @@ final class AgentWorkbench: ObservableObject {
         guard !busy else { return }
         busy = true
         let environment = ProcessInfo.processInfo.environment
+        let mutatesSkills: Bool
+        switch command {
+        case .skillNew, .skillAdd, .skillRemove:
+            mutatesSkills = true
+        default:
+            mutatesSkills = false
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment)
             var commandNotice: String?
@@ -145,12 +153,12 @@ final class AgentWorkbench: ObservableObject {
             }
             let catalog = reloadAfter ? client.loadCatalog() : nil
             DispatchQueue.main.async { [weak self] in
-                self?.apply(catalog: catalog, commandNotice: commandNotice)
+                self?.apply(catalog: catalog, commandNotice: commandNotice, skillsChanged: mutatesSkills)
             }
         }
     }
 
-    private func apply(catalog: BrianCatalog?, commandNotice: String?) {
+    private func apply(catalog: BrianCatalog?, commandNotice: String?, skillsChanged: Bool = false) {
         busy = false
         if let catalog {
             status = catalog.status
@@ -163,6 +171,9 @@ final class AgentWorkbench: ObservableObject {
             defaultModel = catalog.defaultModel
             providers = catalog.providers
             onCatalogLoaded?(catalog)
+        }
+        if skillsChanged {
+            onSkillsChanged?()
         }
         var lines: [String] = []
         if let commandNotice, !commandNotice.isEmpty {
