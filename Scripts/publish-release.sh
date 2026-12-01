@@ -12,23 +12,6 @@ ref="${GITHUB_REF:-}"
 tag="${GITHUB_REF_NAME:-}"
 repo="${GITHUB_REPOSITORY:-}"
 
-if [[ "$event" != "push" ]]; then
-	echo "A GitHub release is created only for a tag push, not for ${event:-an unset event}." >&2
-	exit 1
-fi
-if [[ "$ref" != refs/tags/v* ]]; then
-	echo "Ref ${ref:-unset} is not a v* tag. Branch pushes upload the disk image and do not publish a release." >&2
-	exit 1
-fi
-if [[ -z "$tag" || "$ref" != "refs/tags/${tag}" ]]; then
-	echo "GITHUB_REF does not match GITHUB_REF_NAME." >&2
-	exit 1
-fi
-if [[ -z "$repo" ]]; then
-	echo "GITHUB_REPOSITORY is required." >&2
-	exit 1
-fi
-
 plist="$root/Brian.app/Contents/Info.plist"
 dmg="$root/Brian.dmg"
 if [[ ! -f "$plist" ]]; then
@@ -37,6 +20,35 @@ if [[ ! -f "$plist" ]]; then
 fi
 if [[ ! -f "$dmg" ]]; then
 	echo "Brian.dmg is missing. Run ./Scripts/package-dmg.sh first." >&2
+	exit 1
+fi
+
+if [[ "$event" == "push" ]]; then
+	if [[ "$ref" != refs/tags/v* ]]; then
+		echo "Ref ${ref:-unset} is not a v* tag. Branch pushes upload the disk image and do not publish a release." >&2
+		exit 1
+	fi
+	if [[ -z "$tag" || "$ref" != "refs/tags/${tag}" ]]; then
+		echo "GITHUB_REF does not match GITHUB_REF_NAME." >&2
+		exit 1
+	fi
+elif [[ "$event" == "workflow_dispatch" ]]; then
+	if [[ -n "${BRIAN_RELEASE_TAG:-}" ]]; then
+		tag="$BRIAN_RELEASE_TAG"
+	else
+		version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+		tag="v${version}"
+	fi
+	if [[ "$tag" != v* ]]; then
+		echo "Release tag ${tag:-unset} must start with v." >&2
+		exit 1
+	fi
+else
+	echo "A GitHub release is created only for a tag push or manual release dispatch, not for ${event:-an unset event}." >&2
+	exit 1
+fi
+if [[ -z "$repo" ]]; then
+	echo "GITHUB_REPOSITORY is required." >&2
 	exit 1
 fi
 if ! command -v python3 >/dev/null 2>&1; then
@@ -107,6 +119,10 @@ if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
 	gh release upload "$tag" "$dmg" "$appcast" --repo "$repo" --clobber
 	gh release edit "$tag" --repo "$repo" --latest --draft=false --notes-file "$notes_file"
 else
+	target_flag=(--verify-tag)
+	if [[ "$event" == "workflow_dispatch" ]]; then
+		target_flag=(--target "${GITHUB_SHA:?GITHUB_SHA is required for workflow_dispatch releases}")
+	fi
 	gh release create "$tag" \
 		"$dmg" \
 		"$appcast" \
@@ -114,7 +130,7 @@ else
 		--title "$tag" \
 		--notes-file "$notes_file" \
 		--latest \
-		--verify-tag
+		"${target_flag[@]}"
 fi
 
 echo "Published $tag with Brian.dmg and appcast.json"

@@ -442,7 +442,9 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("git commit", text)
         self.assertNotIn("git push", text)
-        self.assertNotIn("workflow_dispatch:", text)
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("sign_release:", text)
+        self.assertIn("inputs.sign_release", text)
         mode = PUBLISH.stat().st_mode
         self.assertTrue(mode & stat.S_IXUSR)
 
