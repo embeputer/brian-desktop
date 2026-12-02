@@ -33,6 +33,7 @@ final class DesktopModel: ObservableObject {
     private var workingDirectory: URL
     private var homeSessionFile: String?
     private var pendingSessionFileToOpen: String?
+    private var pendingDefaultModelToPersist: (provider: String, modelID: String)?
     private var dreamStartMessageCount: Int?
     private var scoutStartMessageCount: Int?
     private var rpc: BrianSession?
@@ -300,12 +301,38 @@ final class DesktopModel: ObservableObject {
     }
 
     func useModel(provider: String, modelID: String) {
-        performRPC { try $0.setModel(provider: provider, modelID: modelID) }
-        workbench.perform(
-            .modelSet(provider: provider, modelID: modelID),
-            executablePath: executablePath,
-            workingDirectory: workingDirectory
-        )
+        let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedProvider.isEmpty, !trimmedModel.isEmpty else { return }
+        pendingDefaultModelToPersist = (trimmedProvider, trimmedModel)
+        performRPC { try $0.setModel(provider: trimmedProvider, modelID: trimmedModel) }
+    }
+
+    private func persistDefaultModelInBackground(provider: String, modelID: String) {
+        let endpoint = workbench.remoteEndpoint
+        let mode = settings?.mode
+        let execPath = executablePath
+        let cwd = workingDirectory
+        let environment = ProcessInfo.processInfo.environment
+        DispatchQueue.global(qos: .utility).async {
+            if mode == .remote, let endpoint {
+                let client = BrianCliClient(
+                    executable: URL(fileURLWithPath: "/usr/bin/env"),
+                    workingDirectory: cwd,
+                    environment: environment,
+                    runner: RemoteServeCommandRunner(endpoint: endpoint)
+                )
+                _ = try? client.run(.modelSet(provider: provider, modelID: modelID))
+            } else if !execPath.isEmpty {
+                let client = BrianCliClient(
+                    executable: URL(fileURLWithPath: execPath),
+                    workingDirectory: cwd,
+                    environment: environment,
+                    runner: ProcessCommandRunner()
+                )
+                _ = try? client.run(.modelSet(provider: provider, modelID: modelID))
+            }
+        }
     }
 
     func useThinkingLevel(_ level: String) {
@@ -664,7 +691,7 @@ final class DesktopModel: ObservableObject {
                 extraArgs = ["--session", pending]
                 pendingSessionFileToOpen = nil
                 openedSavedSession = true
-            } else {
+            } else if activeProjectID == nil {
                 extraArgs = ["--continue"]
                 openedSavedSession = true
             }
@@ -806,6 +833,11 @@ final class DesktopModel: ObservableObject {
                 }
             }
             self.snapshot = snapshot
+            if let pendingModel = self.pendingDefaultModelToPersist,
+               snapshot.modelLabel?.localizedCaseInsensitiveContains(pendingModel.modelID) == true {
+                self.pendingDefaultModelToPersist = nil
+                self.persistDefaultModelInBackground(provider: pendingModel.provider, modelID: pendingModel.modelID)
+            }
             if let pending = self.pendingSessionFileToOpen,
                snapshot.phase == .ready,
                FileManager.default.fileExists(atPath: pending) {
