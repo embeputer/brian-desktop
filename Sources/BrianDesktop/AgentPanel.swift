@@ -1172,12 +1172,12 @@ private struct MemorySection: View {
     @State private var query = ""
 
     private var displayedNotes: [MemoryNoteSummary] {
-        if !workbench.searchResults.isEmpty {
-            return workbench.searchResults
-        }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.isEmpty {
             return workbench.notes
+        }
+        if !workbench.searchResults.isEmpty {
+            return workbench.searchResults
         }
         return workbench.notes.filter {
             $0.relativePath.lowercased().contains(trimmed)
@@ -1215,6 +1215,16 @@ private struct MemorySection: View {
                         }
                     }
                 }
+            }
+        }
+        .onChange(of: query) { _, _ in
+            if !workbench.searchResults.isEmpty {
+                workbench.clearSearch()
+            }
+        }
+        .onAppear {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !workbench.searchResults.isEmpty {
+                workbench.clearSearch()
             }
         }
     }
