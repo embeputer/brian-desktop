@@ -618,11 +618,20 @@ struct ContentView: View {
     }
 
     private var floatingPillFadeFooter: some View {
-        floatingNavPill
-            .padding(.top, 32)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity)
-            .background(bottomFadeGradient)
+        VStack(spacing: 8) {
+            if !model.snapshot.pendingDialogs.isEmpty {
+                DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
+                    model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                }
+                .frame(maxWidth: 700)
+                .padding(.horizontal, 24)
+            }
+            floatingNavPill
+        }
+        .padding(.top, 32)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+        .background(bottomFadeGradient)
     }
 
     private func bottomComposerArea(placeholder: String) -> some View {
