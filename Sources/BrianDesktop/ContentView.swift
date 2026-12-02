@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var showsNewProjectSheet = false
     @State private var attachments: [ComposerAttachment] = []
     @State private var attachmentNotice: String?
+    @State private var showsReturnGreeting = true
     @EnvironmentObject private var updates: UpdateController
     @FocusState private var composerFocused: Bool
     @AppStorage(AppearancePreference.solidKey) private var solidWindow = false
@@ -563,33 +564,83 @@ struct ContentView: View {
 
     private var transcript: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
-                        MessageRow(
-                            message: message,
-                            subBrianRun: message.subBrianRunID.flatMap { runID in
-                                model.snapshot.subBrianRuns.first { $0.id == runID }
-                            },
-                            forkEntryID: forkEntryID(forMessageAt: index),
-                            canFork: model.snapshot.canSend && model.hasRpc,
-                            onFork: { entryID in
-                                model.forkSession(entryID: entryID)
+            GeometryReader { geo in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 24) {
+                        ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
+                            MessageRow(
+                                message: message,
+                                subBrianRun: message.subBrianRunID.flatMap { runID in
+                                    model.snapshot.subBrianRuns.first { $0.id == runID }
+                                },
+                                forkEntryID: forkEntryID(forMessageAt: index),
+                                canFork: model.snapshot.canSend && model.hasRpc,
+                                onFork: { entryID in
+                                    model.forkSession(entryID: entryID)
+                                }
+                            )
+                            .id(message.id)
+                        }
+
+                        if showsReturnGreeting && model.snapshot.phase != .streaming {
+                            VStack(spacing: 14) {
+                                Button {
+                                    if let last = model.snapshot.messages.last {
+                                        withAnimation(.easeOut(duration: 0.28)) {
+                                            proxy.scrollTo(last.id, anchor: .bottom)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.up")
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text("Scroll up to view your chat")
+                                            .font(BrianFont.ui(12, weight: .medium))
+                                    }
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(BrianTheme.surface, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(BrianTheme.border, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                HStack(spacing: 12) {
+                                    BrianMark(size: 34, state: brianBlobState)
+                                    Text(greetingText)
+                                        .font(NewSpiritFont.font(size: 32))
+                                        .foregroundStyle(BrianTheme.ink)
+                                }
                             }
-                        )
-                        .id(message.id)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: max(280, geo.size.height - 64), alignment: .center)
+                            .id("return-greeting-anchor")
+                        }
+                    }
+                    .frame(maxWidth: 680, alignment: .leading)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
+                }
+                .onAppear {
+                    if showsReturnGreeting && model.snapshot.phase != .streaming {
+                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
+                    } else if let last = model.snapshot.messages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 32)
-                .padding(.top, 16)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity)
-            }
-            .onChange(of: scrollToken) { _, _ in
-                guard let last = model.snapshot.messages.last else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(last.id, anchor: .bottom)
+                .onChange(of: scrollToken) { _, _ in
+                    if showsReturnGreeting && model.snapshot.phase != .streaming {
+                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
+                    } else if let last = model.snapshot.messages.last {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
                 }
             }
         }
@@ -887,6 +938,7 @@ struct ContentView: View {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         guard model.snapshot.phase == .ready || (model.snapshot.phase == .streaming && model.supportsStreamingSteer) else { return }
+        showsReturnGreeting = false
 
         let images = attachments.compactMap(\.promptImage)
         let textBlocks = attachments.compactMap(\.formattedContextBlock)

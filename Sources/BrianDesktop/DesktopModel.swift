@@ -301,6 +301,11 @@ final class DesktopModel: ObservableObject {
 
     func useModel(provider: String, modelID: String) {
         performRPC { try $0.setModel(provider: provider, modelID: modelID) }
+        workbench.perform(
+            .modelSet(provider: provider, modelID: modelID),
+            executablePath: executablePath,
+            workingDirectory: workingDirectory
+        )
     }
 
     func useThinkingLevel(_ level: String) {
@@ -659,6 +664,9 @@ final class DesktopModel: ObservableObject {
                 extraArgs = ["--session", pending]
                 pendingSessionFileToOpen = nil
                 openedSavedSession = true
+            } else {
+                extraArgs = ["--continue"]
+                openedSavedSession = true
             }
             configuration = BrianLaunchConfiguration.rpcChild(
                 executableURL: executable,
@@ -720,6 +728,8 @@ final class DesktopModel: ObservableObject {
         isUsingRemoteRpc = true
         do {
             try session.start()
+            try session.refreshCapabilities()
+            try session.loadMessages()
         } catch {
             isUsingRemoteRpc = false
             publish(SessionSnapshot(

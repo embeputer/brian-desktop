@@ -34,6 +34,7 @@ public final class BrianSession {
         self.init(configuration: placeholder, transport: transport)
         transport.onReconnect = { [weak self] in
             try? self?.refreshCapabilities()
+            try? self?.loadMessages()
         }
     }
 
