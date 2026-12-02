@@ -238,11 +238,14 @@ public enum BrianCliCommand: Equatable, Sendable {
     case mcpAddCommand(name: String, command: [String])
     case mcpAddURL(name: String, url: String)
     case mcpRemove(name: String)
+    case mcpEnable(name: String)
+    case mcpDisable(name: String)
     case mcpLogin(name: String)
     case mcpLogout(name: String)
     case model
     case modelSet(provider: String, modelID: String)
     case authCheck(provider: String)
+    case authLogout(provider: String)
     case connectBeeper(token: String, url: String?)
     case setup(
         name: String,
@@ -337,6 +340,10 @@ public enum BrianCli {
             return ["mcp", "add", try required(name, label: "a server name"), "--url", try required(url, label: "a URL")]
         case .mcpRemove(let name):
             return ["mcp", "remove", try required(name, label: "a server name")]
+        case .mcpEnable(let name):
+            return ["mcp", "enable", try required(name, label: "a server name")]
+        case .mcpDisable(let name):
+            return ["mcp", "disable", try required(name, label: "a server name")]
         case .mcpLogin(let name):
             return ["mcp", "login", try required(name, label: "a server name")]
         case .mcpLogout(let name):
@@ -352,6 +359,8 @@ public enum BrianCli {
             return ["model", "\(providerID)/\(model)"]
         case .authCheck(let provider):
             return ["auth", "check", "--provider", try required(provider, label: "a provider"), "--json", "--no-refresh"]
+        case .authLogout(let provider):
+            return ["auth", "logout", try required(provider, label: "a provider")]
         case .connectBeeper(let token, let url):
             var arguments = ["connect", "beeper", "--token", try required(token, label: "a Beeper token")]
             if let url = nonEmpty(url) {

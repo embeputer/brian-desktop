@@ -14,6 +14,9 @@ final class AgentWorkbench: ObservableObject {
     @Published private(set) var defaultModel: String?
     @Published private(set) var providers: [ProviderAuth] = []
     @Published private(set) var searchResults: [MemoryNoteSummary] = []
+    @Published private(set) var selectedNotePath: String?
+    @Published private(set) var selectedNoteContent: String?
+    @Published private(set) var isLoadingNote = false
     @Published private(set) var notice = ""
     @Published private(set) var busy = false
 
@@ -88,6 +91,49 @@ final class AgentWorkbench: ObservableObject {
 
     func capture(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
         run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: false)
+    }
+
+    func clearSearch() {
+        searchResults = []
+    }
+
+    func clearSelectedNote() {
+        selectedNotePath = nil
+        selectedNoteContent = nil
+        isLoadingNote = false
+    }
+
+    func loadNoteContent(note relativePath: String, executablePath: String, workingDirectory: URL) {
+        let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = remoteEndpoint
+        guard endpoint != nil || !path.isEmpty else {
+            notice = "Brian is not running on this Mac."
+            return
+        }
+        selectedNotePath = relativePath
+        selectedNoteContent = nil
+        isLoadingNote = true
+        let environment = ProcessInfo.processInfo.environment
+        DispatchQueue.global(qos: .userInitiated).async {
+            let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
+            let result = Result { try client.run(.memoryShow(note: relativePath)) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.selectedNotePath == relativePath else { return }
+                self.isLoadingNote = false
+                switch result {
+                case .failure(let error):
+                    self.selectedNoteContent = "Could not load note: \(error.localizedDescription)"
+                case .success(let output):
+                    let body = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if output.status == 0 {
+                        self.selectedNoteContent = body.isEmpty ? "_This note is empty._" : body
+                    } else {
+                        let err = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                        self.selectedNoteContent = err.isEmpty ? "Could not load note." : err
+                    }
+                }
+            }
+        }
     }
 
     func searchMemory(text: String, executablePath: String, workingDirectory: URL) {
@@ -185,7 +231,8 @@ final class AgentWorkbench: ObservableObject {
             lines.append(commandNotice)
         }
         if let catalog {
-            lines.append(contentsOf: catalog.problems)
+            let filtered = catalog.problems.filter { !$0.contains("is not allowed over /v1/cli") }
+            lines.append(contentsOf: filtered)
         }
         notice = lines.joined(separator: "\n")
     }

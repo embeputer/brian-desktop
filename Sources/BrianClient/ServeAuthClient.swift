@@ -105,6 +105,12 @@ public struct ServeAuthClient: Sendable {
         let _: CancelResp? = try? await request(path: "/v1/auth/login/\(escaped)/cancel", method: "POST", body: nil)
     }
 
+    public func logout(provider: String) async throws {
+        struct LogoutResp: Decodable { let ok: Bool }
+        let body = try JSONSerialization.data(withJSONObject: ["provider": provider])
+        let _: LogoutResp = try await request(path: "/v1/auth/logout", method: "POST", body: body)
+    }
+
     private func request<T: Decodable>(path: String, method: String, body: Data?) async throws -> T {
         var components = URLComponents(url: endpoint.baseURL, resolvingAgainstBaseURL: false)
         components?.path = path

@@ -22,10 +22,13 @@ struct ContentView: View {
     @State private var showsConnectionPopover = false
     @State private var showsBlobPicker = false
     @State private var showsProjectsPopover = false
-    @State private var showsSubBriansPopover = false
+    @State private var showsComposerMenu = false
     @State private var showsTopBarSubBriansPopover = false
     @State private var showsStderrPopover = false
     @State private var showsNewProjectSheet = false
+    @State private var attachments: [ComposerAttachment] = []
+    @State private var attachmentNotice: String?
+    @State private var showsReturnGreeting = true
     @EnvironmentObject private var updates: UpdateController
     @FocusState private var composerFocused: Bool
     @AppStorage(AppearancePreference.solidKey) private var solidWindow = false
@@ -394,16 +397,14 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Spacer()
 
-                if model.snapshot.activeSubBrianCount > 0 || showsTopBarSubBriansPopover {
+                if model.snapshot.activeSubBrianCount > 0 {
                     let activeCount = model.snapshot.activeSubBrianCount
                     Button {
                         showsTopBarSubBriansPopover.toggle()
                     } label: {
                         HStack(spacing: 5) {
-                            BrianMark(size: 13, state: activeCount > 0 ? .thinking : .idle)
-                            Text(activeCount == 0
-                                ? "Sub-Brians"
-                                : (activeCount == 1 ? "1 Sub-Brian" : "\(activeCount) Sub-Brians"))
+                            BrianMark(size: 13, state: .thinking)
+                            Text(activeCount == 1 ? "1 Sub-Brian" : "\(activeCount) Sub-Brians")
                                 .font(BrianFont.ui(11.5, weight: .semibold))
                                 .foregroundStyle(BrianTheme.ink)
                         }
@@ -416,17 +417,9 @@ struct ContentView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("Active parallel Sub-Brians")
+                    .help("Active Sub-Brians spawned by Brian")
                     .popover(isPresented: $showsTopBarSubBriansPopover, arrowEdge: .bottom) {
-                        subBriansPopover {
-                            showsTopBarSubBriansPopover = false
-                        }
-                    }
-                }
-
-                if quickChat.isEnabled {
-                    SubtleIconButton(icon: .quickChat, label: "Quick chat") {
-                        quickChat.show()
+                        ActiveSubBriansPopoverView(runs: model.snapshot.subBrianRuns)
                     }
                 }
 
@@ -571,33 +564,83 @@ struct ContentView: View {
 
     private var transcript: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
-                        MessageRow(
-                            message: message,
-                            subBrianRun: message.subBrianRunID.flatMap { runID in
-                                model.snapshot.subBrianRuns.first { $0.id == runID }
-                            },
-                            forkEntryID: forkEntryID(forMessageAt: index),
-                            canFork: model.snapshot.canSend && model.hasRpc,
-                            onFork: { entryID in
-                                model.forkSession(entryID: entryID)
+            GeometryReader { geo in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 24) {
+                        ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
+                            MessageRow(
+                                message: message,
+                                subBrianRun: message.subBrianRunID.flatMap { runID in
+                                    model.snapshot.subBrianRuns.first { $0.id == runID }
+                                },
+                                forkEntryID: forkEntryID(forMessageAt: index),
+                                canFork: model.snapshot.canSend && model.hasRpc,
+                                onFork: { entryID in
+                                    model.forkSession(entryID: entryID)
+                                }
+                            )
+                            .id(message.id)
+                        }
+
+                        if showsReturnGreeting && model.snapshot.phase != .streaming {
+                            VStack(spacing: 14) {
+                                Button {
+                                    if let last = model.snapshot.messages.last {
+                                        withAnimation(.easeOut(duration: 0.28)) {
+                                            proxy.scrollTo(last.id, anchor: .bottom)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.up")
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text("Scroll up to view your chat")
+                                            .font(BrianFont.ui(12, weight: .medium))
+                                    }
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(BrianTheme.surface, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(BrianTheme.border, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                HStack(spacing: 12) {
+                                    BrianMark(size: 34, state: brianBlobState)
+                                    Text(greetingText)
+                                        .font(NewSpiritFont.font(size: 32))
+                                        .foregroundStyle(BrianTheme.ink)
+                                }
                             }
-                        )
-                        .id(message.id)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: max(280, geo.size.height - 64), alignment: .center)
+                            .id("return-greeting-anchor")
+                        }
+                    }
+                    .frame(maxWidth: 680, alignment: .leading)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
+                }
+                .onAppear {
+                    if showsReturnGreeting && model.snapshot.phase != .streaming {
+                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
+                    } else if let last = model.snapshot.messages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 32)
-                .padding(.top, 16)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity)
-            }
-            .onChange(of: scrollToken) { _, _ in
-                guard let last = model.snapshot.messages.last else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(last.id, anchor: .bottom)
+                .onChange(of: scrollToken) { _, _ in
+                    if showsReturnGreeting && model.snapshot.phase != .streaming {
+                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
+                    } else if let last = model.snapshot.messages.last {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
                 }
             }
         }
@@ -697,9 +740,32 @@ struct ContentView: View {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let isStreaming = model.snapshot.phase == .streaming
         let canSteer = isStreaming && model.supportsStreamingSteer
-        let canSend = !trimmed.isEmpty && (model.snapshot.phase == .ready || canSteer)
+        let hasContent = !trimmed.isEmpty || !attachments.isEmpty
+        let canSend = hasContent && (model.snapshot.phase == .ready || canSteer)
         let activePlaceholder = canSteer ? "Send a follow-up while \(blobStore.displayName) works…" : placeholder
         return VStack(alignment: .leading, spacing: 6) {
+            if !attachments.isEmpty {
+                ComposerAttachmentStrip(attachments: attachments) { id in
+                    attachments.removeAll { $0.id == id }
+                }
+            }
+            if let notice = attachmentNotice {
+                HStack(spacing: 6) {
+                    Text(notice)
+                        .font(BrianFont.ui(11))
+                        .foregroundStyle(Color.red)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        attachmentNotice = nil
+                    } label: {
+                        BrianIcon(kind: .close, size: 10, strokeWidth: 1.8)
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+            }
             if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
                 HStack(spacing: 6) {
                     BrianIcon(kind: .pin, size: 11, strokeWidth: 1.6)
@@ -726,13 +792,44 @@ struct ContentView: View {
             }
 
             HStack(alignment: .bottom, spacing: 6) {
-                if model.hasRpc {
-                    SubtleIconButton(icon: .plus, label: "Slash commands") {
-                        if !model.prompt.hasPrefix("/") {
-                            model.prompt = "/"
+                SubtleIconButton(icon: .plus, label: "Attach files, toggle connectors, or pick skills") {
+                    showsComposerMenu.toggle()
+                }
+                .popover(isPresented: $showsComposerMenu, arrowEdge: .top) {
+                    ComposerMenuPopover(
+                        model: model,
+                        workbench: model.workbench,
+                        onAttachFiles: {
+                            showsComposerMenu = false
+                            let result = ComposerAttachmentLoader.pickFiles()
+                            if !result.attachments.isEmpty {
+                                attachments.append(contentsOf: result.attachments)
+                            }
+                            attachmentNotice = result.error
+                            composerFocused = true
+                        },
+                        onSelectSkill: { skill in
+                            showsComposerMenu = false
+                            let token = "/skill:\(skill.name) "
+                            if model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                model.prompt = token
+                            } else if !model.prompt.hasPrefix(token) {
+                                model.prompt = token + model.prompt
+                            }
+                            composerFocused = true
+                        },
+                        onInsertSlash: {
+                            showsComposerMenu = false
+                            if !model.prompt.hasPrefix("/") {
+                                model.prompt = "/"
+                            }
+                            composerFocused = true
+                        },
+                        onOpenIntegrations: {
+                            showsComposerMenu = false
+                            destination = .integrations
                         }
-                        composerFocused = true
-                    }
+                    )
                 }
 
                 if !model.snapshot.stderr.isEmpty {
@@ -839,19 +936,47 @@ struct ContentView: View {
 
     private func submitComposer() {
         let trimmed = model.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         guard model.snapshot.phase == .ready || (model.snapshot.phase == .streaming && model.supportsStreamingSteer) else { return }
+        showsReturnGreeting = false
+
+        let images = attachments.compactMap(\.promptImage)
+        if !images.isEmpty && !model.hasRpc {
+            attachmentNotice = "Image attachments require a live RPC connection."
+            return
+        }
+        let textBlocks = attachments.compactMap(\.formattedContextBlock)
+        var parts: [String] = []
+
+        let isSlashCommand = trimmed.hasPrefix("/")
+        if isSlashCommand {
+            parts.append(trimmed)
+        }
+
         if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
             let bodyPart = pin.body.isEmpty ? "" : "\n\(pin.body)"
-            let composed = "[Replying to \(pin.kind.rawValue): \(pin.title)\(bodyPart)]\n\n\(trimmed)"
-            model.prompt = ""
+            parts.append("[Replying to \(pin.kind.rawValue): \(pin.title)\(bodyPart)]")
             selectedPin = nil
-            brianTabMode = .chat
-            _ = model.send(composed)
-        } else {
-            brianTabMode = .chat
-            model.send()
         }
+
+        if !textBlocks.isEmpty {
+            parts.append(textBlocks.joined(separator: "\n\n"))
+        }
+
+        if !isSlashCommand {
+            if !trimmed.isEmpty {
+                parts.append(trimmed)
+            } else if !images.isEmpty {
+                parts.append("Please look at the attached image\(images.count == 1 ? "" : "s").")
+            }
+        }
+
+        let composed = parts.joined(separator: "\n\n")
+        model.prompt = ""
+        attachments = []
+        attachmentNotice = nil
+        brianTabMode = .chat
+        _ = model.send(composed, images: images)
     }
 
     /// Subtle metadata row directly below the composer (folder on left, model + mode on right).
@@ -892,27 +1017,6 @@ struct ContentView: View {
             .fixedSize()
 
             Spacer()
-
-            Button {
-                showsSubBriansPopover.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    BrianMark(size: 12, state: model.snapshot.activeSubBrianCount > 0 ? .thinking : .idle)
-                    Text(model.snapshot.activeSubBrianCount > 0
-                        ? "Sub-Brians (\(model.snapshot.activeSubBrianCount))"
-                        : "Sub-Brians")
-                        .font(BrianFont.ui(12, weight: .medium))
-                        .foregroundStyle(model.snapshot.activeSubBrianCount > 0 ? BrianTheme.accent : BrianTheme.secondaryInk)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Run parallel Sub-Brians or view active workers")
-            .popover(isPresented: $showsSubBriansPopover, arrowEdge: .top) {
-                subBriansPopover {
-                    showsSubBriansPopover = false
-                }
-            }
 
             modelPicker
 
@@ -964,27 +1068,6 @@ struct ContentView: View {
                 .foregroundStyle(BrianTheme.ink.opacity(0.85))
                 .lineLimit(1)
         }
-    }
-
-    private func subBriansPopover(dismiss: @escaping () -> Void) -> some View {
-        SubBriansPopoverView(
-            runs: model.snapshot.subBrianRuns,
-            canLaunch: model.snapshot.canSend || (model.supportsStreamingSteer && model.snapshot.phase == .streaming),
-            onLaunchParallel: { tasks in
-                let lines = tasks.enumerated().map { idx, item in
-                    "\(idx + 1). [\(item.agent)] \(item.task)"
-                }.joined(separator: "\n")
-                let prompt = """
-                Run these tasks in parallel using the `subagent` tool (`tasks` array), then synthesize the results concisely:
-                \(lines)
-                """
-                guard model.send(prompt) else { return }
-                dismiss()
-                destination = .chat
-                brianTabMode = .chat
-                composerFocused = true
-            }
-        )
     }
 
     // MARK: - Helpers
@@ -1624,110 +1707,30 @@ private struct MessageRow: View {
     }
 }
 
-private struct SubBrianDraftTask: Identifiable {
-    let id = UUID()
-    var agent: String = "worker"
-    var task: String = ""
-}
-
-private struct SubBriansPopoverView: View {
+private struct ActiveSubBriansPopoverView: View {
     let runs: [SubBrianRun]
-    let canLaunch: Bool
-    let onLaunchParallel: ([(agent: String, task: String)]) -> Void
-
-    @State private var drafts: [SubBrianDraftTask] = [
-        SubBrianDraftTask(agent: "worker", task: ""),
-        SubBrianDraftTask(agent: "worker", task: ""),
-    ]
-
-    private let agentRoles = ["worker", "scout", "reviewer", "planner"]
-
-    private var validDrafts: [(agent: String, task: String)] {
-        drafts.compactMap { draft in
-            let trimmed = draft.task.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : (draft.agent, trimmed)
-        }
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                BrianMark(size: 18, state: runs.contains { !$0.isComplete } ? .thinking : .idle)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Parallel Sub-Brians")
-                        .font(BrianFont.ui(13.5, weight: .semibold))
-                        .foregroundStyle(BrianTheme.ink)
-                    Text("Delegate tasks to isolated workers in parallel")
-                        .font(BrianFont.ui(11.5))
-                        .foregroundStyle(BrianTheme.secondaryInk)
-                }
+                BrianMark(size: 16, state: runs.contains { !$0.isComplete } ? .thinking : .idle)
+                Text("Active Sub-Brians")
+                    .font(BrianFont.ui(13.5, weight: .semibold))
+                    .foregroundStyle(BrianTheme.ink)
                 Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach($drafts) { $draft in
-                    HStack(spacing: 6) {
-                        Picker("", selection: $draft.agent) {
-                            ForEach(agentRoles, id: \.self) { role in
-                                Text(role).tag(role)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .frame(width: 92)
-
-                        BrianField(placeholder: "Task for Sub-Brian…", text: $draft.task)
-
-                        if drafts.count > 2 {
-                            Button {
-                                drafts.removeAll { $0.id == draft.id }
-                            } label: {
-                                BrianIcon(kind: .close, size: 11, strokeWidth: 1.8)
-                                    .foregroundStyle(BrianTheme.secondaryInk)
-                                    .frame(width: 22, height: 22)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    if drafts.count < 6 {
-                        BrianSecondaryButton(title: "Add task", icon: .plus) {
-                            drafts.append(SubBrianDraftTask())
-                        }
-                    }
-                    Spacer()
-                    BrianPrimaryButton(
-                        title: "Run \(max(1, validDrafts.count)) in parallel",
-                        disabled: validDrafts.isEmpty || !canLaunch
-                    ) {
-                        onLaunchParallel(validDrafts)
-                    }
-                }
-            }
-
-            if !runs.isEmpty {
-                Divider().overlay(BrianTheme.border)
+            ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Session runs")
-                        .font(BrianFont.ui(11, weight: .semibold))
-                        .foregroundStyle(BrianTheme.secondaryInk)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(runs.reversed()) { run in
-                                SubBrianRunCard(run: run, compact: true)
-                            }
-                        }
+                    ForEach(runs.reversed()) { run in
+                        SubBrianRunCard(run: run, compact: true)
                     }
-                    .frame(maxHeight: 200)
                 }
             }
+            .frame(maxHeight: 280)
         }
-        .padding(16)
-        .frame(width: 400)
+        .padding(14)
+        .frame(width: 360)
     }
 }
 
