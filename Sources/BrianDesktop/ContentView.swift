@@ -16,7 +16,6 @@ struct ContentView: View {
     @ObservedObject private var blobStore = BrianBlobStore.shared
     @EnvironmentObject private var quickChat: QuickChatController
     @Environment(\.openWindow) private var openWindow
-    @StateObject private var vault = VaultController()
     @State private var destination: WorkspaceDestination = .chat
     @State private var brianTabMode: BrianHomeTab = BrianHomeTabPersistence.resolveInitialTab()
     @State private var selectedPin: HomePin?
@@ -61,6 +60,8 @@ struct ContentView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
+
+            VaultApprovalOverlay(controller: model.vault)
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.launchStep)
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.needsConversationalSetup)
@@ -108,7 +109,7 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             BrianHomeTabPersistence.recordActivity()
-            vault.lock()
+            model.vault.shutdown()
             model.stop()
         }
         .onChange(of: brianTabMode) { _, newMode in
@@ -356,7 +357,7 @@ struct ContentView: View {
                         floatingPillFadeFooter
                     }
             case .vault:
-                VaultView(controller: vault)
+                VaultView(controller: model.vault)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         floatingPillFadeFooter
                     }

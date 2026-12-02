@@ -49,6 +49,9 @@ public struct VaultItem: Identifiable, Codable, Equatable, Sendable {
     // Shared fields
     public var notes: String
     public var tags: [String]
+    /// When true on a `.login` item, Brian may grab this login automatically for matching domains
+    /// without prompting. Ignored for `.card` and `.note` (payments always require manual approval).
+    public var autoApprove: Bool
     public var createdAt: Date
     public var updatedAt: Date
 
@@ -69,6 +72,7 @@ public struct VaultItem: Identifiable, Codable, Equatable, Sendable {
         billingZip: String = "",
         notes: String = "",
         tags: [String] = [],
+        autoApprove: Bool = false,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -88,8 +92,66 @@ public struct VaultItem: Identifiable, Codable, Equatable, Sendable {
         self.billingZip = billingZip
         self.notes = notes
         self.tags = tags
+        self.autoApprove = kind == .login ? autoApprove : false
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, url, username, password, totpSecret
+        case bankName, cardholderName, cardNumber, expiryMonth, expiryYear, cvv, billingZip
+        case notes, tags, autoApprove, createdAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        kind = try c.decode(VaultItemKind.self, forKey: .kind)
+        title = try c.decode(String.self, forKey: .title)
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+        totpSecret = try c.decodeIfPresent(String.self, forKey: .totpSecret) ?? ""
+        bankName = try c.decodeIfPresent(String.self, forKey: .bankName) ?? ""
+        cardholderName = try c.decodeIfPresent(String.self, forKey: .cardholderName) ?? ""
+        cardNumber = try c.decodeIfPresent(String.self, forKey: .cardNumber) ?? ""
+        expiryMonth = try c.decodeIfPresent(String.self, forKey: .expiryMonth) ?? ""
+        expiryYear = try c.decodeIfPresent(String.self, forKey: .expiryYear) ?? ""
+        cvv = try c.decodeIfPresent(String.self, forKey: .cvv) ?? ""
+        billingZip = try c.decodeIfPresent(String.self, forKey: .billingZip) ?? ""
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let decodedAutoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
+        autoApprove = kind == .login ? decodedAutoApprove : false
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+    }
+
+    /// Only logins can ever be auto-approved; bank cards and notes always require manual approval.
+    public var effectiveAutoApprove: Bool {
+        kind == .login && autoApprove
+    }
+
+    /// Returns true if the requested domain/URL matches this login's saved domain (exact or subdomain).
+    public func matchesDomain(_ rawDomain: String) -> Bool {
+        guard kind == .login else { return false }
+        let savedHost = Self.normalizedHost(from: url)
+        let targetHost = Self.normalizedHost(from: rawDomain)
+        guard !savedHost.isEmpty, !targetHost.isEmpty else { return false }
+        return targetHost == savedHost || targetHost.hasSuffix("." + savedHost)
+    }
+
+    public static func normalizedHost(from raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return "" }
+        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard var host = URL(string: candidate)?.host?.lowercased(), !host.isEmpty else {
+            return ""
+        }
+        if host.hasPrefix("www.") {
+            host = String(host.dropFirst(4))
+        }
+        return host
     }
 
     public var cardDigits: String {
@@ -152,6 +214,7 @@ public struct VaultItem: Identifiable, Codable, Equatable, Sendable {
             cardBrand: kind == .card ? cardBrand : "",
             lastFour: kind == .card ? lastFour : "",
             tags: tags,
+            autoApprove: effectiveAutoApprove,
             updatedAt: updatedAt
         )
     }
@@ -190,6 +253,7 @@ public struct VaultItemSummary: Identifiable, Codable, Equatable, Sendable {
     public let cardBrand: String
     public let lastFour: String
     public let tags: [String]
+    public let autoApprove: Bool
     public let updatedAt: Date
 }
 

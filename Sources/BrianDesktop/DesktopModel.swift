@@ -23,6 +23,7 @@ final class DesktopModel: ObservableObject {
     let workbench = AgentWorkbench()
     let goals = GoalsStore()
     let home = HomePinboardStore()
+    let vault = VaultController()
 
     private static let sharedLocalFolderKey = "brian.sharedLocalFolderPath"
     private let store: ConnectionSettingsStore
@@ -400,17 +401,28 @@ final class DesktopModel: ObservableObject {
         }
     }
 
+    private func startDesktopBridge(endpoint: ServeEndpoint, folder: URL?) {
+        folderGateway?.stop()
+        let validFolder = folder.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let vaultController = self.vault
+        let gateway = LocalFolderGateway(
+            endpoint: endpoint,
+            rootURL: validFolder,
+            onVaultAction: { action, params, completion in
+                vaultController.handleBridgeAction(action, params: params, completion: completion)
+            }
+        )
+        gateway.start()
+        folderGateway = gateway
+    }
+
     func pickLocalFolder(_ directory: URL) {
         let normalized = directory.standardizedFileURL
         sharedLocalFolder = normalized
         UserDefaults.standard.set(normalized.path, forKey: Self.sharedLocalFolderKey)
         if settings?.mode == .remote {
-            folderGateway?.stop()
-            folderGateway = nil
             if let endpoint = workbench.remoteEndpoint {
-                let gateway = LocalFolderGateway(endpoint: endpoint, rootURL: normalized)
-                gateway.start()
-                folderGateway = gateway
+                startDesktopBridge(endpoint: endpoint, folder: normalized)
             }
             return
         }
@@ -419,14 +431,21 @@ final class DesktopModel: ObservableObject {
     }
 
     func stopSharingLocalFolder() {
-        folderGateway?.stop()
-        folderGateway = nil
         sharedLocalFolder = nil
         UserDefaults.standard.removeObject(forKey: Self.sharedLocalFolderKey)
-        if settings?.mode != .remote {
-            activeProjectID = nil
-            switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
+        if settings?.mode == .remote {
+            if let endpoint = workbench.remoteEndpoint {
+                startDesktopBridge(endpoint: endpoint, folder: nil)
+            } else {
+                folderGateway?.stop()
+                folderGateway = nil
+            }
+            return
         }
+        folderGateway?.stop()
+        folderGateway = nil
+        activeProjectID = nil
+        switchWorkspace(directory: homeDirectory, savedSessionFile: homeSessionFile)
     }
 
     func refreshRemoteStatus() {
@@ -667,11 +686,7 @@ final class DesktopModel: ObservableObject {
     private func openServe(_ endpoint: ServeEndpoint) {
         stopSessions()
         workbench.remoteEndpoint = endpoint
-        if let folder = sharedLocalFolder, FileManager.default.fileExists(atPath: folder.path) {
-            let gateway = LocalFolderGateway(endpoint: endpoint, rootURL: folder)
-            gateway.start()
-            folderGateway = gateway
-        }
+        startDesktopBridge(endpoint: endpoint, folder: sharedLocalFolder)
         let session = ServeSession(endpoint: endpoint)
         session.onChange = { [weak self] snapshot in
             self?.publish(snapshot)

@@ -133,4 +133,53 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(noSymbols.count, 16)
         XCTAssertFalse(noSymbols.contains(where: { "!@#$%^&*-_=+?".contains($0) }))
     }
+
+    func testAutoApprovePolicyAndDomainMatching() throws {
+        let login = VaultItem(
+            kind: .login,
+            title: "GitHub",
+            url: "https://www.github.com/login",
+            username: "em",
+            password: "pw",
+            autoApprove: true
+        )
+        XCTAssertTrue(login.effectiveAutoApprove)
+        XCTAssertTrue(login.redactedSummary.autoApprove)
+        XCTAssertTrue(login.matchesDomain("github.com"))
+        XCTAssertTrue(login.matchesDomain("https://gist.github.com/em"))
+        XCTAssertTrue(login.matchesDomain("www.github.com"))
+        XCTAssertFalse(login.matchesDomain("evilgithub.com"))
+        XCTAssertFalse(login.matchesDomain(""))
+
+        let noUrlLogin = VaultItem(kind: .login, title: "No URL", autoApprove: true)
+        XCTAssertFalse(noUrlLogin.matchesDomain("github.com"))
+
+        // Bank cards and secure notes can never be auto-approved.
+        let card = VaultItem(kind: .card, title: "Visa", cardNumber: "4242424242424242", autoApprove: true)
+        XCTAssertFalse(card.autoApprove)
+        XCTAssertFalse(card.effectiveAutoApprove)
+        XCTAssertFalse(card.redactedSummary.autoApprove)
+
+        let note = VaultItem(kind: .note, title: "Note", autoApprove: true)
+        XCTAssertFalse(note.effectiveAutoApprove)
+
+        // Legacy JSON without autoApprove decodes cleanly as false.
+        let legacyJSON = """
+        {
+          "id": "\(UUID().uuidString)",
+          "kind": "login",
+          "title": "Legacy",
+          "url": "https://example.com",
+          "username": "u",
+          "password": "p",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-01T00:00:00Z"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(VaultItem.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decoded.autoApprove)
+        XCTAssertFalse(decoded.effectiveAutoApprove)
+    }
 }

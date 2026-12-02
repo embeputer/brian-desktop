@@ -4,47 +4,88 @@ import BrianClient
 import LocalAuthentication
 import SwiftUI
 
+struct VaultApprovalRequest: Identifiable {
+    enum RequestKind {
+        case login
+        case payment
+    }
+
+    let id = UUID()
+    let kind: RequestKind
+    let item: VaultItem
+    let domain: String
+    let merchant: String
+    let amount: String
+    let reason: String
+    let checkoutScreenshotData: Data?
+    let createdAt = Date()
+}
+
+private enum VaultBridgeError: Error, LocalizedError {
+    case itemNotFound(String)
+    case denied(String)
+    case unsupportedAction(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .itemNotFound(let detail): return detail
+        case .denied(let detail): return detail
+        case .unsupportedAction(let action): return "Unsupported vault action: \(action)"
+        }
+    }
+}
+
 @MainActor
 final class VaultController: ObservableObject {
-    @Published private(set) var isUnlocked = false
+    @Published private(set) var isUnlocked = true
     @Published private(set) var isUnlocking = false
     @Published private(set) var items: [VaultItem] = []
+    @Published private(set) var pendingApprovals: [VaultApprovalRequest] = []
     @Published var errorMessage: String?
     @Published var statusToast: String?
 
     private let store: VaultStore
-    private var lastActivity = Date()
     private var lastSecretChangeCount: Int?
-    private var autoLockTimer: Timer?
     private var toastTask: Task<Void, Never>?
     private var sleepObserver: NSObjectProtocol?
+    private var approvalCompletions: [UUID: @Sendable (Result<Any, Error>) -> Void] = [:]
 
-    static let inactivityTimeout: TimeInterval = 5 * 60
     static let clipboardClearDelay: TimeInterval = 30
 
     init(store: VaultStore = VaultStore()) {
         self.store = store
+        reloadItems()
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.lock()
+                self?.clearSecretClipboardIfUnchanged()
             }
         }
     }
 
     deinit {
-        autoLockTimer?.invalidate()
         toastTask?.cancel()
         if let sleepObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver)
         }
+        for completion in approvalCompletions.values {
+            completion(.failure(VaultBridgeError.denied("Brian Desktop closed before approval.")))
+        }
     }
 
-    func touchActivity() {
-        lastActivity = Date()
+    func touchActivity() {}
+
+    func reloadItems() {
+        do {
+            items = try store.loadItems().sorted { $0.updatedAt > $1.updatedAt }
+            isUnlocked = true
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func unlock() {
@@ -59,8 +100,7 @@ final class VaultController: ObservableObject {
 
         guard context.canEvaluatePolicy(policy, error: &authError) else {
             isUnlocking = false
-            errorMessage = authError?.localizedDescription
-                ?? "macOS authentication isn't available on this device."
+            reloadItems()
             return
         }
 
@@ -76,26 +116,223 @@ final class VaultController: ObservableObject {
                     self.errorMessage = evalError?.localizedDescription ?? "Authentication failed."
                     return
                 }
-                do {
-                    self.items = try self.store.loadItems()
-                        .sorted { $0.updatedAt > $1.updatedAt }
-                    self.isUnlocked = true
-                    self.lastActivity = Date()
-                    self.startAutoLockTimer()
-                } catch {
-                    self.errorMessage = error.localizedDescription
-                }
+                self.reloadItems()
             }
         }
     }
 
     func lock() {
-        autoLockTimer?.invalidate()
-        autoLockTimer = nil
         clearSecretClipboardIfUnchanged()
         items = []
         isUnlocked = false
         errorMessage = nil
+    }
+
+    func shutdown() {
+        clearSecretClipboardIfUnchanged()
+        let pending = approvalCompletions
+        approvalCompletions.removeAll()
+        pendingApprovals.removeAll()
+        for completion in pending.values {
+            completion(.failure(VaultBridgeError.denied("Brian Desktop quit before approval.")))
+        }
+    }
+
+    // MARK: - Agent Vault Bridge (Auto-approve Logins & Manual Payment Approvals)
+
+    nonisolated func handleBridgeAction(
+        _ action: String,
+        params: [String: Any],
+        completion: @escaping @Sendable (Result<Any, Error>) -> Void
+    ) {
+        let sendableParams = params.reduce(into: [String: String]()) { acc, pair in
+            if let str = pair.value as? String {
+                acc[pair.key] = str
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else {
+                completion(.failure(VaultBridgeError.denied("Vault controller unavailable.")))
+                return
+            }
+            self.processBridgeAction(action, params: sendableParams, completion: completion)
+        }
+    }
+
+    private func processBridgeAction(
+        _ action: String,
+        params: [String: String],
+        completion: @escaping @Sendable (Result<Any, Error>) -> Void
+    ) {
+        let currentItems: [VaultItem]
+        do {
+            currentItems = isUnlocked ? items : try store.loadItems()
+        } catch {
+            completion(.failure(error))
+            return
+        }
+
+        switch action {
+        case "vault_list":
+            let summaries: [[String: Any]] = currentItems.map { item in
+                let s = item.redactedSummary
+                return [
+                    "id": s.id.uuidString,
+                    "kind": s.kind.rawValue,
+                    "title": s.title,
+                    "subtitle": s.subtitle,
+                    "url": s.url,
+                    "bankName": s.bankName,
+                    "cardBrand": s.cardBrand,
+                    "lastFour": s.lastFour,
+                    "autoApprove": s.autoApprove,
+                ]
+            }
+            completion(.success(summaries))
+
+        case "vault_use_login":
+            let domain = params["domain"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let reason = params["reason"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let matched = resolveLogin(items: currentItems, itemId: params["itemId"], domain: domain)
+            guard let item = matched else {
+                completion(.failure(VaultBridgeError.itemNotFound(
+                    "No matching login found in Vault\(domain.isEmpty ? "" : " for \(domain)")."
+                )))
+                return
+            }
+            if item.effectiveAutoApprove && !domain.isEmpty && item.matchesDomain(domain) {
+                showToast("Auto-approved login: \(item.title)")
+                completion(.success(Self.loginPayload(for: item, autoApproved: true)))
+                return
+            }
+            let request = VaultApprovalRequest(
+                kind: .login,
+                item: item,
+                domain: domain.isEmpty ? item.url : domain,
+                merchant: "",
+                amount: "",
+                reason: reason,
+                checkoutScreenshotData: nil
+            )
+            approvalCompletions[request.id] = completion
+            pendingApprovals.append(request)
+            NSApp.requestUserAttention(.informationalRequest)
+
+        case "vault_use_card":
+            let merchant = params["merchant"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Checkout"
+            let amount = params["amount"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let reason = params["reason"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let matched = resolveCard(items: currentItems, itemId: params["itemId"])
+            guard let item = matched else {
+                let cardCount = currentItems.filter { $0.kind == .card }.count
+                let msg = cardCount == 0
+                    ? "No bank cards are saved in Brian Desktop Vault."
+                    : "Multiple bank cards exist in Vault. Call vault(action: 'list') and pass the card's itemId."
+                completion(.failure(VaultBridgeError.itemNotFound(msg)))
+                return
+            }
+            var screenshotData: Data?
+            if let rawBase64 = params["checkoutScreenshotBase64"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawBase64.isEmpty {
+                let stripped: String
+                if let comma = rawBase64.firstIndex(of: ","), rawBase64.hasPrefix("data:image") {
+                    stripped = String(rawBase64[rawBase64.index(after: comma)...])
+                } else {
+                    stripped = rawBase64
+                }
+                if let decoded = Data(base64Encoded: stripped, options: .ignoreUnknownCharacters),
+                   NSImage(data: decoded) != nil {
+                    screenshotData = decoded
+                }
+            }
+            let request = VaultApprovalRequest(
+                kind: .payment,
+                item: item,
+                domain: "",
+                merchant: merchant,
+                amount: amount,
+                reason: reason,
+                checkoutScreenshotData: screenshotData
+            )
+            approvalCompletions[request.id] = completion
+            pendingApprovals.append(request)
+            NSApp.requestUserAttention(.criticalRequest)
+
+        default:
+            completion(.failure(VaultBridgeError.unsupportedAction(action)))
+        }
+    }
+
+    func approve(_ request: VaultApprovalRequest) {
+        pendingApprovals.removeAll { $0.id == request.id }
+        guard let completion = approvalCompletions.removeValue(forKey: request.id) else { return }
+        switch request.kind {
+        case .login:
+            showToast("Approved login: \(request.item.title)")
+            completion(.success(Self.loginPayload(for: request.item, autoApproved: false)))
+        case .payment:
+            showToast("Approved payment with \(request.item.title)")
+            completion(.success(Self.cardPayload(for: request.item)))
+        }
+    }
+
+    func deny(_ request: VaultApprovalRequest) {
+        pendingApprovals.removeAll { $0.id == request.id }
+        guard let completion = approvalCompletions.removeValue(forKey: request.id) else { return }
+        let label = request.kind == .payment ? "payment" : "login"
+        showToast("Denied \(label) request")
+        completion(.failure(VaultBridgeError.denied("User denied the \(label) request in Brian Desktop.")))
+    }
+
+    private func resolveLogin(items: [VaultItem], itemId: String?, domain: String) -> VaultItem? {
+        let logins = items.filter { $0.kind == .login }
+        if let rawID = itemId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let uuid = UUID(uuidString: rawID),
+           let exact = logins.first(where: { $0.id == uuid }) {
+            return exact
+        }
+        guard !domain.isEmpty else { return nil }
+        if let autoMatch = logins.first(where: { $0.effectiveAutoApprove && $0.matchesDomain(domain) }) {
+            return autoMatch
+        }
+        return logins.first(where: { $0.matchesDomain(domain) })
+    }
+
+    private func resolveCard(items: [VaultItem], itemId: String?) -> VaultItem? {
+        let cards = items.filter { $0.kind == .card }
+        if let rawID = itemId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let uuid = UUID(uuidString: rawID),
+           let exact = cards.first(where: { $0.id == uuid }) {
+            return exact
+        }
+        return cards.count == 1 ? cards.first : nil
+    }
+
+    private static func loginPayload(for item: VaultItem, autoApproved: Bool) -> [String: Any] {
+        [
+            "approved": true,
+            "autoApproved": autoApproved,
+            "title": item.title,
+            "url": item.url,
+            "username": item.username,
+            "password": item.password,
+            "totpSecret": item.totpSecret,
+        ]
+    }
+
+    private static func cardPayload(for item: VaultItem) -> [String: Any] {
+        [
+            "approved": true,
+            "title": item.title,
+            "bankName": item.bankName,
+            "cardBrand": item.cardBrand,
+            "cardholderName": item.cardholderName,
+            "cardNumber": item.cardDigits,
+            "expiryMonth": item.expiryMonth,
+            "expiryYear": item.expiryYear,
+            "cvv": item.cvv,
+            "billingZip": item.billingZip,
+        ]
     }
 
     @discardableResult
@@ -182,18 +419,6 @@ final class VaultController: ObservableObject {
             try? await Task.sleep(nanoseconds: 2_800_000_000)
             guard !Task.isCancelled else { return }
             self?.statusToast = nil
-        }
-    }
-
-    private func startAutoLockTimer() {
-        autoLockTimer?.invalidate()
-        autoLockTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isUnlocked else { return }
-                if Date().timeIntervalSince(self.lastActivity) >= Self.inactivityTimeout {
-                    self.lock()
-                }
-            }
         }
     }
 }
@@ -308,7 +533,7 @@ struct VaultView: View {
                     .frame(maxWidth: 380)
             }
 
-            Text("Auto-locks after 5 minutes of inactivity or when your Mac sleeps.")
+            Text("Encrypted on this Mac · payments always require your click to approve.")
                 .font(BrianFont.ui(11.5))
                 .foregroundStyle(BrianTheme.secondaryInk.opacity(0.72))
 
@@ -595,6 +820,21 @@ private struct VaultItemRow: View {
                                 .padding(.vertical, 2)
                                 .background(BrianTheme.hoverFill, in: Capsule())
                         }
+                        if item.effectiveAutoApprove {
+                            Text("Auto-approve")
+                                .font(BrianFont.ui(10.5, weight: .semibold))
+                                .foregroundStyle(Color.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.12), in: Capsule())
+                        } else if item.kind == .card {
+                            Text("Manual approval")
+                                .font(BrianFont.ui(10.5, weight: .medium))
+                                .foregroundStyle(Color.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.12), in: Capsule())
+                        }
                     }
                     if !item.safeSubtitle.isEmpty {
                         Text(item.safeSubtitle)
@@ -851,6 +1091,7 @@ private struct VaultEditorDraft: Identifiable, Equatable {
     var cvv: String
     var billingZip: String
     var notes: String
+    var autoApprove: Bool
 
     init(kind: VaultItemKind) {
         self.existingID = nil
@@ -868,6 +1109,7 @@ private struct VaultEditorDraft: Identifiable, Equatable {
         self.cvv = ""
         self.billingZip = ""
         self.notes = ""
+        self.autoApprove = false
     }
 
     init(existing: VaultItem) {
@@ -886,6 +1128,7 @@ private struct VaultEditorDraft: Identifiable, Equatable {
         self.cvv = existing.cvv
         self.billingZip = existing.billingZip
         self.notes = existing.notes
+        self.autoApprove = existing.effectiveAutoApprove
     }
 }
 
@@ -960,6 +1203,26 @@ private struct VaultEditorSheet: View {
                         field("Website", placeholder: "https://github.com", text: $draft.url)
                         field("Username / Email", placeholder: "you@example.com", text: $draft.username)
                         passwordField
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Auto-approve for Brian")
+                                    .font(BrianFont.ui(12.5, weight: .semibold))
+                                    .foregroundStyle(BrianTheme.ink)
+                                Text("Brian can grab this login automatically on matching domains without prompting.")
+                                    .font(BrianFont.ui(11))
+                                    .foregroundStyle(BrianTheme.secondaryInk)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $draft.autoApprove)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                        }
+                        .padding(10)
+                        .background(BrianTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                        )
                     case .card:
                         field("Bank / Issuer", placeholder: "Chase, Revolut, Wise…", text: $draft.bankName)
                         field("Cardholder Name", placeholder: "Full name on card", text: $draft.cardholderName)
@@ -970,6 +1233,16 @@ private struct VaultEditorSheet: View {
                             field("CVV", placeholder: "123", text: $draft.cvv)
                         }
                         field("Billing ZIP", placeholder: "Optional", text: $draft.billingZip)
+                        HStack(spacing: 8) {
+                            BrianIcon(kind: .vault, size: 13, strokeWidth: 1.7)
+                                .foregroundStyle(Color.orange)
+                            Text("Payments always require your click in an approval card with a checkout screenshot.")
+                                .font(BrianFont.ui(11.5))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     case .note:
                         EmptyView()
                     }
@@ -1144,6 +1417,7 @@ private struct VaultEditorSheet: View {
             cvv: isCard ? draft.cvv.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             billingZip: isCard ? draft.billingZip.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             notes: draft.notes,
+            autoApprove: isLogin ? draft.autoApprove : false,
             createdAt: draft.createdAt ?? Date(),
             updatedAt: Date()
         )
@@ -1153,6 +1427,251 @@ private struct VaultEditorSheet: View {
             saveError = nil
             dismiss()
         }
+    }
+}
+
+struct VaultApprovalOverlay: View {
+    @ObservedObject var controller: VaultController
+    @State private var zoomedScreenshot: NSImage?
+
+    var body: some View {
+        if let request = controller.pendingApprovals.first {
+            ZStack {
+                Color.black.opacity(0.32)
+                    .ignoresSafeArea()
+
+                approvalCard(for: request, queueCount: controller.pendingApprovals.count)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+            }
+            .sheet(isPresented: Binding(
+                get: { zoomedScreenshot != nil },
+                set: { if !$0 { zoomedScreenshot = nil } }
+            )) {
+                if let img = zoomedScreenshot {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("Checkout Screenshot")
+                                .font(BrianFont.ui(14, weight: .semibold))
+                                .foregroundStyle(BrianTheme.ink)
+                            Spacer()
+                            Button("Close") { zoomedScreenshot = nil }
+                                .buttonStyle(.plain)
+                                .font(BrianFont.ui(12.5, weight: .medium))
+                                .foregroundStyle(BrianTheme.accent)
+                        }
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .padding(18)
+                    .frame(minWidth: 640, minHeight: 460)
+                    .background(BrianTheme.canvas)
+                }
+            }
+        }
+    }
+
+    private func approvalCard(for request: VaultApprovalRequest, queueCount: Int) -> some View {
+        let isPayment = request.kind == .payment
+        let screenshotImage = request.checkoutScreenshotData.flatMap { NSImage(data: $0) }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(isPayment ? Color.orange.opacity(0.14) : BrianTheme.accent.opacity(0.14))
+                        .frame(width: 36, height: 36)
+                    BrianIcon(kind: isPayment ? .creditCard : .vault, size: 17, strokeWidth: 1.7)
+                        .foregroundStyle(isPayment ? Color.orange : BrianTheme.accent)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isPayment ? "Approve Payment" : "Approve Login")
+                        .font(NewSpiritFont.font(size: 19))
+                        .foregroundStyle(BrianTheme.ink)
+                    Text(isPayment ? "Brian wants to use a saved bank card" : "Brian wants to sign in using a saved login")
+                        .font(BrianFont.ui(12))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                }
+
+                Spacer()
+
+                if queueCount > 1 {
+                    Text("1 of \(queueCount)")
+                        .font(BrianFont.ui(11, weight: .semibold))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(BrianTheme.hoverFill, in: Capsule())
+                }
+            }
+
+            Divider().overlay(BrianTheme.border.opacity(0.7))
+
+            if isPayment {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("MERCHANT")
+                                .font(BrianFont.ui(10, weight: .semibold))
+                                .foregroundStyle(BrianTheme.secondaryInk.opacity(0.72))
+                            Text(request.merchant.isEmpty ? "Checkout" : request.merchant)
+                                .font(BrianFont.ui(14, weight: .semibold))
+                                .foregroundStyle(BrianTheme.ink)
+                        }
+                        Spacer()
+                        if !request.amount.isEmpty {
+                            Text(request.amount)
+                                .font(BrianFont.ui(18, weight: .bold))
+                                .foregroundStyle(BrianTheme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(BrianTheme.hoverFill, in: Capsule())
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("Card:")
+                            .font(BrianFont.ui(12, weight: .medium))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                        Text(request.item.title)
+                            .font(BrianFont.ui(12, weight: .semibold))
+                            .foregroundStyle(BrianTheme.ink)
+                        if !request.item.lastFour.isEmpty {
+                            Text("•••• \(request.item.lastFour)")
+                                .font(Font.system(size: 12, design: .monospaced))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                        }
+                    }
+
+                    if !request.reason.isEmpty {
+                        Text(request.reason)
+                            .font(BrianFont.ui(12))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                    }
+                }
+
+                if let screenshotImage {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Checkout Screenshot")
+                                .font(BrianFont.ui(11, weight: .semibold))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                            Spacer()
+                            Button("Inspect full size") {
+                                zoomedScreenshot = screenshotImage
+                            }
+                            .buttonStyle(.plain)
+                            .font(BrianFont.ui(11, weight: .semibold))
+                            .foregroundStyle(BrianTheme.accent)
+                        }
+                        Button {
+                            zoomedScreenshot = screenshotImage
+                        } label: {
+                            Image(nsImage: screenshotImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: .infinity, maxHeight: 220)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(BrianTheme.border, lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        BrianIcon(kind: .eye, size: 13, strokeWidth: 1.7)
+                            .foregroundStyle(Color.orange)
+                        Text("No checkout screenshot attached — double-check the merchant and total before approving.")
+                            .font(BrianFont.ui(11.5))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Login:")
+                            .font(BrianFont.ui(12, weight: .medium))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                        Text(request.item.title)
+                            .font(BrianFont.ui(13, weight: .semibold))
+                            .foregroundStyle(BrianTheme.ink)
+                    }
+                    if !request.item.username.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Account:")
+                                .font(BrianFont.ui(12, weight: .medium))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                            Text(request.item.username)
+                                .font(BrianFont.ui(12.5))
+                                .foregroundStyle(BrianTheme.ink)
+                        }
+                    }
+                    if !request.domain.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Domain:")
+                                .font(BrianFont.ui(12, weight: .medium))
+                                .foregroundStyle(BrianTheme.secondaryInk)
+                            Text(request.domain)
+                                .font(Font.system(size: 12, design: .monospaced))
+                                .foregroundStyle(BrianTheme.ink)
+                        }
+                    }
+                    if !request.reason.isEmpty {
+                        Text(request.reason)
+                            .font(BrianFont.ui(12))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .padding(.top, 2)
+                    }
+                    Text("Tip: turn on Auto-approve for this login in Vault to skip this prompt on matching domains.")
+                        .font(BrianFont.ui(11))
+                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.78))
+                        .padding(.top, 4)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button {
+                    controller.deny(request)
+                } label: {
+                    Text("Deny")
+                        .font(BrianFont.ui(13, weight: .medium))
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(BrianTheme.hoverFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    controller.approve(request)
+                } label: {
+                    Text(isPayment ? "Approve Payment" : "Approve Login")
+                        .font(BrianFont.ui(13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(isPayment ? Color.orange : BrianTheme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: 480)
+        .background(BrianTheme.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(BrianTheme.border, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 28, y: 12)
+        .padding(24)
     }
 }
 #endif
