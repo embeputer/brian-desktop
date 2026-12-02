@@ -7,6 +7,7 @@ private enum WorkspaceDestination: Equatable {
     case chat
     case goals
     case integrations
+    case vault
     case section(AgentSection)
 }
 
@@ -15,6 +16,7 @@ struct ContentView: View {
     @ObservedObject private var blobStore = BrianBlobStore.shared
     @EnvironmentObject private var quickChat: QuickChatController
     @Environment(\.openWindow) private var openWindow
+    @StateObject private var vault = VaultController()
     @State private var destination: WorkspaceDestination = .chat
     @State private var brianTabMode: BrianHomeTab = BrianHomeTabPersistence.resolveInitialTab()
     @State private var selectedPin: HomePin?
@@ -106,6 +108,7 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             BrianHomeTabPersistence.recordActivity()
+            vault.lock()
             model.stop()
         }
         .onChange(of: brianTabMode) { _, newMode in
@@ -176,6 +179,11 @@ struct ContentView: View {
                 label: "Integrations",
                 selected: destination == .integrations
             ) { destination = .integrations }
+            NavPillIconButton(
+                icon: .vault,
+                label: "Vault",
+                selected: destination == .vault
+            ) { destination = .vault }
 
             if model.settings?.mode != .remote {
                 NavPillIconButton(
@@ -344,6 +352,11 @@ struct ContentView: View {
                 }
             case .integrations:
                 IntegrationsPage(model: model, workbench: model.workbench)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        floatingPillFadeFooter
+                    }
+            case .vault:
+                VaultView(controller: vault)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         floatingPillFadeFooter
                     }
