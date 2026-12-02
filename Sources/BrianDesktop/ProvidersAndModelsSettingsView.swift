@@ -109,8 +109,8 @@ struct ProvidersAndModelsSettingsView: View {
                         .disabled(removingProviderID == provider.id)
                     }
                 }
-            } else if !isRemote && !workbench.providers.isEmpty {
-                ForEach(workbench.providers) { auth in
+            } else if !isRemote && !localProviderRows.isEmpty {
+                ForEach(localProviderRows) { auth in
                     let isConnected = auth.status.lowercased() == "ok" || auth.status.lowercased() == "valid" || auth.status.lowercased() == "authenticated"
                     HStack(spacing: 10) {
                         Circle()
@@ -240,6 +240,7 @@ struct ProvidersAndModelsSettingsView: View {
                     .font(.callout.weight(.semibold))
                 Spacer()
                 Button("Cancel") {
+                    authAnswer = ""
                     authState.cancelRemoteLogin(model: model)
                 }
                 .controlSize(.mini)
@@ -308,6 +309,25 @@ struct ProvidersAndModelsSettingsView: View {
         }
         .padding(10)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .onChange(of: login.pendingPrompt?.message) { _, _ in
+            authAnswer = ""
+        }
+        .onDisappear {
+            authAnswer = ""
+        }
+    }
+
+    private var localProviderRows: [ProviderAuth] {
+        var byID: [String: ProviderAuth] = [:]
+        for auth in workbench.providers {
+            byID[auth.provider] = auth
+        }
+        for modelOption in model.snapshot.models {
+            if byID[modelOption.provider] == nil {
+                byID[modelOption.provider] = ProviderAuth(provider: modelOption.provider, status: "ok", reason: nil, authType: nil)
+            }
+        }
+        return byID.values.sorted { $0.provider.localizedCaseInsensitiveCompare($1.provider) == .orderedAscending }
     }
 
     // MARK: - Models Section
@@ -423,6 +443,13 @@ struct ProvidersAndModelsSettingsView: View {
     private func loadProviders() {
         providerStatusError = nil
         guard let endpoint = workbench.remoteEndpoint, model.settings?.mode == .remote else {
+            if !model.executablePath.isEmpty {
+                workbench.reload(
+                    executablePath: model.executablePath,
+                    workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                )
+            }
+            model.refreshSurface()
             return
         }
         isLoadingProviders = true
@@ -444,6 +471,7 @@ struct ProvidersAndModelsSettingsView: View {
 
     private func startLogin(provider: String, method: String?) {
         providerStatusError = nil
+        authAnswer = ""
         authState.startProviderSignIn(provider, method: method, model: model)
     }
 
