@@ -95,9 +95,18 @@ enum ComposerAttachmentLoader {
     }
 
     static func load(url: URL) -> ComposerAttachment? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
         let fileName = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
+        let isConvertibleImage = ["heic", "heif", "tiff", "tif", "bmp"].contains(ext)
+        let isImage = imageMimeType(forExtension: ext) != nil || isConvertibleImage
+        let sizeLimit = isImage ? maxImageBytes : maxTextBytes
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let fileSize = values.fileSize,
+           fileSize > sizeLimit
+        {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url) else { return nil }
 
         if let mimeType = imageMimeType(forExtension: ext) {
             guard data.count <= maxImageBytes else { return nil }
