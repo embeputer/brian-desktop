@@ -29,6 +29,7 @@ struct ContentView: View {
     @State private var attachments: [ComposerAttachment] = []
     @State private var attachmentNotice: String?
     @State private var showsReturnGreeting = true
+    @State private var chatPullProgress: CGFloat = 0
     @EnvironmentObject private var updates: UpdateController
     @FocusState private var composerFocused: Bool
     @AppStorage(AppearancePreference.solidKey) private var solidWindow = false
@@ -322,14 +323,14 @@ struct ContentView: View {
                         onOpenRoutines: { destination = .section(.routines) }
                     )
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        bottomComposerArea(placeholder: "Reply to Brian…")
+                        bottomComposerArea(placeholder: selectedPin != nil ? "Reply to Brian…" : "Text Brian…")
                     }
                 } else if model.snapshot.messages.isEmpty {
                     emptyHome
                 } else {
                     transcript
                         .safeAreaInset(edge: .bottom, spacing: 0) {
-                            bottomComposerArea(placeholder: "Reply to Brian…")
+                            bottomComposerArea(placeholder: "Text Brian…")
                         }
                 }
             case .goals:
@@ -555,16 +556,30 @@ struct ContentView: View {
 
             Spacer()
 
-            bottomComposerArea(placeholder: "How can I help you today?")
+            bottomComposerArea(placeholder: "Text Brian…")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Centered Transcript
 
+    private var isReturnGreetingActive: Bool {
+        showsReturnGreeting && !model.snapshot.messages.isEmpty && model.snapshot.phase != .streaming
+    }
+
+    private func revealChatTranscript() {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            showsReturnGreeting = false
+            chatPullProgress = 0
+        }
+    }
+
     private var transcript: some View {
-        ScrollViewReader { proxy in
-            GeometryReader { geo in
+        let greetingActive = isReturnGreetingActive
+        let revealAmount: CGFloat = greetingActive ? chatPullProgress : 1.0
+
+        return ZStack {
+            ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         ForEach(Array(model.snapshot.messages.enumerated()), id: \.element.id) { index, message in
@@ -581,44 +596,6 @@ struct ContentView: View {
                             )
                             .id(message.id)
                         }
-
-                        if showsReturnGreeting && model.snapshot.phase != .streaming {
-                            VStack(spacing: 14) {
-                                Button {
-                                    if let last = model.snapshot.messages.last {
-                                        withAnimation(.easeOut(duration: 0.28)) {
-                                            proxy.scrollTo(last.id, anchor: .bottom)
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "arrow.up")
-                                            .font(.system(size: 10, weight: .semibold))
-                                        Text("Scroll up to view your chat")
-                                            .font(BrianFont.ui(12, weight: .medium))
-                                    }
-                                    .foregroundStyle(BrianTheme.secondaryInk)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(BrianTheme.surface, in: Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(BrianTheme.border, lineWidth: 1)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                HStack(spacing: 12) {
-                                    BrianMark(size: 34, state: brianBlobState)
-                                    Text(greetingText)
-                                        .font(NewSpiritFont.font(size: 32))
-                                        .foregroundStyle(BrianTheme.ink)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: max(280, geo.size.height - 64), alignment: .center)
-                            .id("return-greeting-anchor")
-                        }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
                     .padding(.horizontal, 32)
@@ -626,24 +603,72 @@ struct ContentView: View {
                     .padding(.bottom, 16)
                     .frame(maxWidth: .infinity)
                 }
+                .opacity(Double(revealAmount))
+                .scaleEffect(0.97 + (0.03 * revealAmount), anchor: .top)
+                .offset(y: -36 * (1 - revealAmount))
+                .allowsHitTesting(!greetingActive)
                 .onAppear {
-                    if showsReturnGreeting && model.snapshot.phase != .streaming {
-                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
-                    } else if let last = model.snapshot.messages.last {
+                    if let last = model.snapshot.messages.last {
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
                 .onChange(of: scrollToken) { _, _ in
-                    if showsReturnGreeting && model.snapshot.phase != .streaming {
-                        proxy.scrollTo("return-greeting-anchor", anchor: .bottom)
-                    } else if let last = model.snapshot.messages.last {
-                        withAnimation(.easeOut(duration: 0.15)) {
+                    guard let last = model.snapshot.messages.last else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+                .onChange(of: showsReturnGreeting) { _, showing in
+                    if !showing, let last = model.snapshot.messages.last {
+                        DispatchQueue.main.async {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
                 }
             }
+
+            if greetingActive {
+                VStack(spacing: 14) {
+                    Button {
+                        revealChatTranscript()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Scroll up to view your chat")
+                                .font(BrianFont.ui(12, weight: .medium))
+                        }
+                        .foregroundStyle(BrianTheme.secondaryInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(BrianTheme.surface, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(BrianTheme.border, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 12) {
+                        BrianMark(size: 34, state: brianBlobState)
+                        Text(greetingText)
+                            .font(NewSpiritFont.font(size: 32))
+                            .foregroundStyle(BrianTheme.ink)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .opacity(Double(max(0, 1 - chatPullProgress * 1.25)))
+                .scaleEffect(1 - (0.03 * chatPullProgress))
+                .offset(y: 64 * chatPullProgress)
+                .background(
+                    ScrollPullGestureCapture(
+                        progress: $chatPullProgress,
+                        onReveal: { revealChatTranscript() }
+                    )
+                )
+            }
         }
+        .clipped()
     }
 
     private var bottomFadeGradient: some View {
@@ -1940,6 +1965,133 @@ private struct SlashRowButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+private struct ScrollPullGestureCapture: NSViewRepresentable {
+    @Binding var progress: CGFloat
+    let onReveal: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(progress: $progress, onReveal: onReveal)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.progress = $progress
+        context.coordinator.onReveal = onReveal
+        context.coordinator.attach(to: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator {
+        var progress: Binding<CGFloat>
+        var onReveal: () -> Void
+        private weak var hostView: NSView?
+        private var monitor: Any?
+        private var accumulated: CGFloat = 0
+        private var revealed = false
+        private var resetWorkItem: DispatchWorkItem?
+        private let revealDistance: CGFloat = 140
+
+        init(progress: Binding<CGFloat>, onReveal: @escaping () -> Void) {
+            self.progress = progress
+            self.onReveal = onReveal
+        }
+
+        deinit {
+            detach()
+        }
+
+        func attach(to view: NSView) {
+            hostView = view
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self else { return event }
+                return self.handleScroll(event)
+            }
+        }
+
+        func detach() {
+            resetWorkItem?.cancel()
+            resetWorkItem = nil
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            hostView = nil
+        }
+
+        private func handleScroll(_ event: NSEvent) -> NSEvent? {
+            guard !revealed,
+                  let view = hostView,
+                  let window = view.window,
+                  event.window === window
+            else {
+                return event
+            }
+            let localPoint = view.convert(event.locationInWindow, from: nil)
+            guard view.bounds.contains(localPoint) else {
+                return event
+            }
+
+            let rawDelta = event.hasPreciseScrollingDeltas
+                ? event.scrollingDeltaY
+                : event.scrollingDeltaY * 14
+
+            if rawDelta == 0 && event.phase != .ended && event.phase != .cancelled {
+                return nil
+            }
+
+            resetWorkItem?.cancel()
+
+            accumulated = max(0, accumulated + rawDelta)
+            let normalized = min(1, accumulated / revealDistance)
+
+            if normalized >= 0.72 {
+                revealed = true
+                accumulated = 0
+                DispatchQueue.main.async { [weak self] in
+                    self?.onReveal()
+                }
+                return nil
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.revealed else { return }
+                self.progress.wrappedValue = normalized
+            }
+
+            if event.phase == .ended || event.phase == .cancelled {
+                snapBack()
+            } else if !event.hasPreciseScrollingDeltas {
+                let item = DispatchWorkItem { [weak self] in
+                    self?.snapBack()
+                }
+                resetWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+            }
+            return nil
+        }
+
+        private func snapBack() {
+            guard !revealed else { return }
+            accumulated = 0
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.revealed else { return }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    self.progress.wrappedValue = 0
+                }
+            }
+        }
     }
 }
 #endif
