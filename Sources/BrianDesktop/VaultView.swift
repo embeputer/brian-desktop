@@ -236,9 +236,16 @@ struct VaultView: View {
             }
         }
         .sheet(item: $editorDraft) { draft in
-            VaultEditorSheet(draft: draft) { saved in
-                controller.upsert(saved) ? nil : (controller.errorMessage ?? "Couldn't save item to vault.")
-            }
+            VaultEditorSheet(
+                draft: draft,
+                onActivity: { controller.touchActivity() },
+                onSave: { saved in
+                    controller.upsert(saved) ? nil : (controller.errorMessage ?? "Couldn't save item to vault.")
+                }
+            )
+        }
+        .onChange(of: searchQuery) { _, _ in
+            controller.touchActivity()
         }
         .onChange(of: controller.isUnlocked) { _, unlocked in
             if !unlocked {
@@ -825,7 +832,7 @@ private struct VaultItemRow: View {
     }
 }
 
-private struct VaultEditorDraft: Identifiable {
+private struct VaultEditorDraft: Identifiable, Equatable {
     let id = UUID()
     let existingID: UUID?
     let createdAt: Date?
@@ -885,10 +892,16 @@ private struct VaultEditorSheet: View {
     @State private var draft: VaultEditorDraft
     @State private var showSecret = false
     @State private var saveError: String?
+    let onActivity: () -> Void
     let onSave: (VaultItem) -> String?
 
-    init(draft: VaultEditorDraft, onSave: @escaping (VaultItem) -> String?) {
+    init(
+        draft: VaultEditorDraft,
+        onActivity: @escaping () -> Void,
+        onSave: @escaping (VaultItem) -> String?
+    ) {
         _draft = State(initialValue: draft)
+        self.onActivity = onActivity
         self.onSave = onSave
     }
 
@@ -1013,6 +1026,9 @@ private struct VaultEditorSheet: View {
         .padding(22)
         .frame(width: 460, height: 520)
         .background(BrianTheme.canvas)
+        .onChange(of: draft) { _, _ in
+            onActivity()
+        }
     }
 
     private var passwordField: some View {
