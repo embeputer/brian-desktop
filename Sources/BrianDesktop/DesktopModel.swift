@@ -34,6 +34,7 @@ final class DesktopModel: ObservableObject {
     private var homeSessionFile: String?
     private var pendingSessionFileToOpen: String?
     private var pendingDefaultModelToPersist: (provider: String, modelID: String)?
+    private let modelPersistenceQueue = DispatchQueue(label: "dev.brian.desktop.model-persistence", qos: .utility)
     private var dreamStartMessageCount: Int?
     private var scoutStartMessageCount: Int?
     private var rpc: BrianSession?
@@ -314,7 +315,7 @@ final class DesktopModel: ObservableObject {
         let execPath = executablePath
         let cwd = workingDirectory
         let environment = ProcessInfo.processInfo.environment
-        DispatchQueue.global(qos: .utility).async {
+        modelPersistenceQueue.async {
             if mode == .remote, let endpoint {
                 let client = BrianCliClient(
                     executable: URL(fileURLWithPath: "/usr/bin/env"),
