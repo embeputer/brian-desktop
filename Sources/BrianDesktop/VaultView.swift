@@ -37,7 +37,7 @@ private enum VaultBridgeError: Error, LocalizedError {
 
 @MainActor
 final class VaultController: ObservableObject {
-    @Published private(set) var isUnlocked = true
+    @Published private(set) var isUnlocked = false
     @Published private(set) var isUnlocking = false
     @Published private(set) var items: [VaultItem] = []
     @Published private(set) var pendingApprovals: [VaultApprovalRequest] = []
@@ -84,6 +84,8 @@ final class VaultController: ObservableObject {
             isUnlocked = true
             errorMessage = nil
         } catch {
+            items = []
+            isUnlocked = false
             errorMessage = error.localizedDescription
         }
     }
