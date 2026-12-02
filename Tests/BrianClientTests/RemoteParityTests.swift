@@ -1,4 +1,4 @@
-import BrianClient
+@testable import BrianClient
 import Foundation
 import XCTest
 
@@ -73,5 +73,39 @@ final class RemoteParityTests: XCTestCase {
             BrianHomeTabPersistence.resolveInitialTab(defaults: defaults, now: t0.addingTimeInterval(2 * 60 * 60)),
             .board
         )
+    }
+
+    func testRpcReducerTracksParallelSubBrianLifecycle() throws {
+        var reducer = RpcReducer()
+
+        let startEvent = """
+        {"type":"tool_execution_start","toolCallId":"call_sub_1","toolName":"subagent","args":{"tasks":[{"agent":"scout","task":"Audit auth"},{"agent":"reviewer","task":"Check SQL"}]}}
+        """
+        _ = reducer.apply(Data(startEvent.utf8))
+        XCTAssertEqual(reducer.snapshot.subBrianRuns.count, 1)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].mode, .parallel)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks.count, 2)
+        XCTAssertEqual(reducer.snapshot.activeSubBrianCount, 2)
+        XCTAssertEqual(reducer.snapshot.messages.last?.subBrianRunID, "call_sub_1")
+
+        let updateEvent = """
+        {"type":"tool_execution_update","toolCallId":"call_sub_1","toolName":"subagent","partialResult":{"details":{"mode":"parallel","results":[{"agent":"scout","task":"Audit auth","exitCode":0,"usage":{"turns":2},"messages":[{"role":"assistant","content":[{"type":"text","text":"Auth looks solid."}]}]},{"agent":"reviewer","task":"Check SQL","exitCode":-1,"usage":{"turns":1},"messages":[]}]}}}
+        """
+        _ = reducer.apply(Data(updateEvent.utf8))
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[0].status, .completed)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[0].output, "Auth looks solid.")
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[0].turns, 2)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[1].status, .running)
+        XCTAssertEqual(reducer.snapshot.activeSubBrianCount, 1)
+
+        let endEvent = """
+        {"type":"tool_execution_end","toolCallId":"call_sub_1","toolName":"subagent","isError":false,"result":{"details":{"mode":"parallel","results":[{"agent":"scout","task":"Audit auth","exitCode":0,"usage":{"turns":2},"messages":[{"role":"assistant","content":[{"type":"text","text":"Auth looks solid."}]}]},{"agent":"reviewer","task":"Check SQL","exitCode":0,"usage":{"turns":3},"messages":[{"role":"assistant","content":[{"type":"text","text":"No SQL issues."}]}]}]}}}
+        """
+        _ = reducer.apply(Data(endEvent.utf8))
+        XCTAssertTrue(reducer.snapshot.subBrianRuns[0].isComplete)
+        XCTAssertFalse(reducer.snapshot.subBrianRuns[0].isError)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].completedCount, 2)
+        XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[1].output, "No SQL issues.")
+        XCTAssertEqual(reducer.snapshot.activeSubBrianCount, 0)
     }
 }

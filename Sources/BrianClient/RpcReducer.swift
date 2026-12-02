@@ -92,6 +92,7 @@ struct RpcReducer {
     mutating func noteExit(code: Int32) {
         didExit = true
         snapshot.pendingDialogs = []
+        finalizeRunningSubBrians(failed: code != 0)
         closeOpenAssistant()
         snapshot.phase = .exited(code)
         snapshot.statusLine = code == 0 ? "brian exited" : "brian exited (\(code))"
@@ -121,14 +122,13 @@ struct RpcReducer {
             applyMessageEnd(object)
             return []
         case .toolStart:
-            let name = JSONLookup.string(object["toolName"]) ?? "tool"
-            appendStatus("Running \(name)")
+            applyToolStart(object)
+            return []
+        case .toolUpdate:
+            applyToolUpdate(object)
             return []
         case .toolEnd:
-            if JSONLookup.bool(object["isError"]) == true {
-                let name = JSONLookup.string(object["toolName"]) ?? "tool"
-                appendStatus("\(name) failed")
-            }
+            applyToolEnd(object)
             return []
         case .agentEnd:
             if JSONLookup.bool(object["willRetry"]) == true {
@@ -166,6 +166,7 @@ struct RpcReducer {
         case messageUpdate
         case messageEnd
         case toolStart
+        case toolUpdate
         case toolEnd
         case agentEnd
         case agentSettled
@@ -189,6 +190,8 @@ struct RpcReducer {
             return .messageEnd
         case "tool_execution_start":
             return .toolStart
+        case "tool_execution_update":
+            return .toolUpdate
         case "tool_execution_end":
             return .toolEnd
         case "agent_end":
@@ -260,7 +263,7 @@ struct RpcReducer {
                 if let error { appendStatus(error) }
                 return
             }
-            snapshot.messages = messages.compactMap(chatMessage(from:))
+            hydrateMessages(messages)
         case "set_model":
             guard success, let data else {
                 appendStatus(error ?? "Couldn't change the model.")
@@ -341,6 +344,7 @@ struct RpcReducer {
             return
         }
         snapshot.messages = []
+        snapshot.subBrianRuns = []
         textBlocks = [:]
         openAssistantID = nil
         awaitingSettle = false
@@ -390,6 +394,61 @@ struct RpcReducer {
               let entryID = JSONLookup.string(object["entryId"]), !entryID.isEmpty
         else { return nil }
         return ForkPoint(entryID: entryID, text: JSONLookup.string(object["text"]) ?? "")
+    }
+
+    private mutating func hydrateMessages(_ rawMessages: [Any]) {
+        snapshot.messages = []
+        snapshot.subBrianRuns = []
+        for raw in rawMessages {
+            guard let object = JSONLookup.object(raw) else { continue }
+            let role = JSONLookup.string(object["role"])
+            if role == "toolResult", JSONLookup.string(object["toolName"]) == "subagent" {
+                let callID = JSONLookup.string(object["toolCallId"]) ?? UUID().uuidString
+                let isError = JSONLookup.bool(object["isError"]) == true
+                updateSubBrianRun(id: callID, payload: object, isFinal: true, isError: isError)
+                if let run = snapshot.subBrianRuns.first(where: { $0.id == callID }) {
+                    let label = subBrianRunLabel(run)
+                    if let existingIndex = snapshot.messages.firstIndex(where: { $0.subBrianRunID == callID }) {
+                        snapshot.messages[existingIndex].text = label
+                    } else {
+                        snapshot.messages.append(ChatMessage(role: .status, text: label, subBrianRunID: callID))
+                    }
+                }
+                continue
+            }
+            if let message = chatMessage(from: object) {
+                snapshot.messages.append(message)
+            }
+            if role == "assistant", let blocks = JSONLookup.array(object["content"]) {
+                for block in blocks {
+                    guard let blockObj = JSONLookup.object(block),
+                          JSONLookup.string(blockObj["type"]) == "toolCall",
+                          JSONLookup.string(blockObj["name"]) == "subagent",
+                          let callID = JSONLookup.string(blockObj["id"]),
+                          !callID.isEmpty
+                    else { continue }
+                    let args = JSONLookup.object(blockObj["arguments"]) ?? [:]
+                    let initialRun = makeInitialSubBrianRun(id: callID, args: args)
+                    upsertSubBrianRun(initialRun)
+                    snapshot.messages.append(
+                        ChatMessage(role: .status, text: subBrianRunLabel(initialRun), subBrianRunID: callID)
+                    )
+                }
+            }
+        }
+        finalizeRunningSubBrians(failed: true)
+    }
+
+    private func subBrianRunLabel(_ run: SubBrianRun) -> String {
+        switch run.mode {
+        case .parallel:
+            return "Running \(run.tasks.count) parallel Sub-Brians"
+        case .chain:
+            return "Running \(run.tasks.count)-step Sub-Brian chain"
+        case .single:
+            let agentName = run.tasks.first?.agent ?? "Sub-Brian"
+            return "Running Sub-Brian (\(agentName))"
+        }
     }
 
     private func chatMessage(from value: Any) -> ChatMessage? {
@@ -472,8 +531,247 @@ struct RpcReducer {
     }
 
     private mutating func applySettled(aborted: Bool) {
+        finalizeRunningSubBrians(failed: aborted)
         closeOpenAssistant()
         finishRun(status: aborted ? "Stopped" : connectedStatus())
+    }
+
+    private mutating func applyToolStart(_ object: [String: Any]) {
+        let name = JSONLookup.string(object["toolName"]) ?? "tool"
+        guard name == "subagent" else {
+            appendStatus("Running \(name)")
+            return
+        }
+        let callID = JSONLookup.string(object["toolCallId"]) ?? UUID().uuidString
+        let args = JSONLookup.object(object["args"]) ?? [:]
+        let run = makeInitialSubBrianRun(id: callID, args: args)
+        upsertSubBrianRun(run)
+        let label: String
+        switch run.mode {
+        case .parallel:
+            label = "Running \(run.tasks.count) parallel Sub-Brians"
+        case .chain:
+            label = "Running \(run.tasks.count)-step Sub-Brian chain"
+        case .single:
+            let agentName = run.tasks.first?.agent ?? "Sub-Brian"
+            label = "Running Sub-Brian (\(agentName))"
+        }
+        snapshot.statusLine = "\(label)…"
+        snapshot.messages.append(ChatMessage(role: .status, text: label, subBrianRunID: callID))
+    }
+
+    private mutating func applyToolUpdate(_ object: [String: Any]) {
+        guard JSONLookup.string(object["toolName"]) == "subagent" else { return }
+        let callID = JSONLookup.string(object["toolCallId"]) ?? snapshot.subBrianRuns.last?.id ?? UUID().uuidString
+        guard let partial = JSONLookup.object(object["partialResult"]) else { return }
+        updateSubBrianRun(id: callID, payload: partial, isFinal: false, isError: false)
+    }
+
+    private mutating func applyToolEnd(_ object: [String: Any]) {
+        let name = JSONLookup.string(object["toolName"]) ?? "tool"
+        let isError = JSONLookup.bool(object["isError"]) == true
+        guard name == "subagent" else {
+            if isError {
+                appendStatus("\(name) failed")
+            }
+            return
+        }
+        let callID = JSONLookup.string(object["toolCallId"]) ?? snapshot.subBrianRuns.last?.id ?? UUID().uuidString
+        let result = JSONLookup.object(object["result"]) ?? [:]
+        updateSubBrianRun(id: callID, payload: result, isFinal: true, isError: isError)
+    }
+
+    private func makeInitialSubBrianRun(id: String, args: [String: Any]) -> SubBrianRun {
+        if let tasksArray = JSONLookup.array(args["tasks"]), !tasksArray.isEmpty {
+            let tasks: [SubBrianTask] = tasksArray.enumerated().map { index, raw in
+                let obj = JSONLookup.object(raw) ?? [:]
+                return SubBrianTask(
+                    id: "\(id)-t\(index)",
+                    agent: JSONLookup.string(obj["agent"]) ?? "worker",
+                    task: JSONLookup.string(obj["task"]) ?? ""
+                )
+            }
+            return SubBrianRun(id: id, mode: .parallel, tasks: tasks)
+        }
+        if let chainArray = JSONLookup.array(args["chain"]), !chainArray.isEmpty {
+            let tasks: [SubBrianTask] = chainArray.enumerated().map { index, raw in
+                let obj = JSONLookup.object(raw) ?? [:]
+                return SubBrianTask(
+                    id: "\(id)-c\(index)",
+                    agent: JSONLookup.string(obj["agent"]) ?? "worker",
+                    task: JSONLookup.string(obj["task"]) ?? "",
+                    step: index + 1
+                )
+            }
+            return SubBrianRun(id: id, mode: .chain, tasks: tasks)
+        }
+        let agent = JSONLookup.string(args["agent"]) ?? "worker"
+        let task = JSONLookup.string(args["task"]) ?? ""
+        return SubBrianRun(
+            id: id,
+            mode: .single,
+            tasks: [SubBrianTask(id: "\(id)-0", agent: agent, task: task)]
+        )
+    }
+
+    private mutating func updateSubBrianRun(id: String, payload: [String: Any], isFinal: Bool, isError: Bool) {
+        let details = JSONLookup.object(payload["details"])
+        let modeString = details.flatMap { JSONLookup.string($0["mode"]) }
+        let existingIndex = snapshot.subBrianRuns.firstIndex { $0.id == id }
+        let existing = existingIndex.map { snapshot.subBrianRuns[$0] }
+        let mode: SubBrianMode = modeString.flatMap(SubBrianMode.init(rawValue:)) ?? existing?.mode ?? .single
+
+        let rawResults = details.flatMap { JSONLookup.array($0["results"]) } ?? []
+        var tasks = existing?.tasks ?? []
+
+        if !rawResults.isEmpty {
+            var parsed: [SubBrianTask] = []
+            for (index, raw) in rawResults.enumerated() {
+                guard let obj = JSONLookup.object(raw) else { continue }
+                let agent = JSONLookup.string(obj["agent"]) ?? "worker"
+                let taskText = JSONLookup.string(obj["task"]) ?? ""
+                let exitCode = JSONLookup.int(obj["exitCode"]) ?? 0
+                let stopReason = JSONLookup.string(obj["stopReason"])
+                let errorMessage = JSONLookup.string(obj["errorMessage"]) ?? {
+                    let stderr = JSONLookup.string(obj["stderr"]) ?? ""
+                    return stderr.isEmpty ? nil : stderr
+                }()
+                let usage = JSONLookup.object(obj["usage"])
+                let turns = usage.flatMap { JSONLookup.int($0["turns"]) } ?? 0
+                let model = JSONLookup.string(obj["model"])
+                let step = JSONLookup.int(obj["step"])
+                let output = subBrianFinalOutput(from: obj["messages"])
+
+                let status: SubBrianTaskStatus
+                if !isFinal {
+                    if stopReason == "error" || stopReason == "aborted" || (exitCode != 0 && exitCode != -1) {
+                        status = .failed
+                    } else if mode == .parallel {
+                        status = exitCode == -1 ? .running : .completed
+                    } else if mode == .chain && index < rawResults.count - 1 {
+                        status = .completed
+                    } else {
+                        status = .running
+                    }
+                } else {
+                    if exitCode != 0 || stopReason == "error" || stopReason == "aborted" {
+                        status = .failed
+                    } else {
+                        status = .completed
+                    }
+                }
+
+                let taskID = index < tasks.count ? tasks[index].id : "\(id)-\(index)"
+                parsed.append(SubBrianTask(
+                    id: taskID,
+                    agent: agent,
+                    task: taskText,
+                    status: status,
+                    turns: turns,
+                    model: model,
+                    output: output,
+                    errorMessage: status == .failed ? errorMessage : nil,
+                    step: step
+                ))
+            }
+            if parsed.count < tasks.count {
+                if isFinal {
+                    let remaining = tasks[parsed.count...].map { task -> SubBrianTask in
+                        var skipped = task
+                        skipped.status = .failed
+                        if skipped.errorMessage == nil {
+                            skipped.errorMessage = "Skipped after earlier step failed."
+                        }
+                        return skipped
+                    }
+                    parsed.append(contentsOf: remaining)
+                } else {
+                    // Keep queued chain steps that haven't started yet.
+                    parsed.append(contentsOf: tasks[parsed.count...])
+                }
+            }
+            tasks = parsed
+        } else if isFinal {
+            let fallbackText = subBrianPayloadText(payload)
+            let reason = fallbackText.isEmpty ? "Run did not execute." : fallbackText
+            if tasks.isEmpty {
+                tasks = [
+                    SubBrianTask(
+                        id: "\(id)-0",
+                        agent: "worker",
+                        task: "Sub-Brian task",
+                        status: .failed,
+                        errorMessage: reason
+                    ),
+                ]
+            } else {
+                tasks = tasks.map { task in
+                    var updated = task
+                    updated.status = .failed
+                    if updated.errorMessage == nil {
+                        updated.errorMessage = reason
+                    }
+                    return updated
+                }
+            }
+        }
+
+        let run = SubBrianRun(
+            id: id,
+            mode: mode,
+            tasks: tasks,
+            isComplete: isFinal,
+            isError: isError || (isFinal && rawResults.isEmpty) || tasks.contains { $0.status == .failed }
+        )
+        upsertSubBrianRun(run)
+
+        if !isFinal {
+            let done = run.completedCount + run.failedCount
+            if run.tasks.count > 1 {
+                snapshot.statusLine = "Sub-Brians: \(done)/\(run.tasks.count) done…"
+            }
+        }
+    }
+
+    private mutating func upsertSubBrianRun(_ run: SubBrianRun) {
+        if let index = snapshot.subBrianRuns.firstIndex(where: { $0.id == run.id }) {
+            snapshot.subBrianRuns[index] = run
+        } else {
+            snapshot.subBrianRuns.append(run)
+        }
+    }
+
+    private mutating func finalizeRunningSubBrians(failed: Bool) {
+        for index in snapshot.subBrianRuns.indices where !snapshot.subBrianRuns[index].isComplete {
+            snapshot.subBrianRuns[index].isComplete = true
+            if failed {
+                snapshot.subBrianRuns[index].isError = true
+            }
+            for taskIndex in snapshot.subBrianRuns[index].tasks.indices where snapshot.subBrianRuns[index].tasks[taskIndex].status == .running {
+                snapshot.subBrianRuns[index].tasks[taskIndex].status = failed ? .failed : .completed
+            }
+        }
+    }
+
+    private func subBrianFinalOutput(from value: Any?) -> String {
+        guard let messages = JSONLookup.array(value) else { return "" }
+        for raw in messages.reversed() {
+            guard let msg = JSONLookup.object(raw),
+                  JSONLookup.string(msg["role"]) == "assistant",
+                  let text = assistantVisibleText(msg),
+                  !text.isEmpty else { continue }
+            return text
+        }
+        return ""
+    }
+
+    private func subBrianPayloadText(_ payload: [String: Any]) -> String {
+        guard let content = JSONLookup.array(payload["content"]) else { return "" }
+        return content.compactMap { block -> String? in
+            guard let obj = JSONLookup.object(block),
+                  JSONLookup.string(obj["type"]) == "text" else { return nil }
+            return JSONLookup.string(obj["text"])
+        }.joined(separator: "\n")
     }
 
     private mutating func applyDelivery(_ object: [String: Any]) {
