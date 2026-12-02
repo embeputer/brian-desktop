@@ -98,8 +98,12 @@ final class VaultController: ObservableObject {
         errorMessage = nil
     }
 
-    func upsert(_ item: VaultItem) {
-        guard isUnlocked else { return }
+    @discardableResult
+    func upsert(_ item: VaultItem) -> Bool {
+        guard isUnlocked else {
+            errorMessage = "Vault is locked."
+            return false
+        }
         touchActivity()
         var updated = item
         updated.updatedAt = Date()
@@ -110,14 +114,14 @@ final class VaultController: ObservableObject {
             next.insert(updated, at: 0)
         }
         next.sort { $0.updatedAt > $1.updatedAt }
-        persist(next, toast: "Saved \"\(updated.title)\"")
+        return persist(next, toast: "Saved \"\(updated.title)\"")
     }
 
     func delete(_ item: VaultItem) {
         guard isUnlocked else { return }
         touchActivity()
         let next = items.filter { $0.id != item.id }
-        persist(next, toast: "Deleted \"\(item.title)\"")
+        _ = persist(next, toast: "Deleted \"\(item.title)\"")
     }
 
     func copySecret(_ value: String, label: String, autoClear: Bool = true) {
@@ -156,14 +160,16 @@ final class VaultController: ObservableObject {
         lastSecretChangeCount = nil
     }
 
-    private func persist(_ next: [VaultItem], toast: String) {
+    private func persist(_ next: [VaultItem], toast: String) -> Bool {
         do {
             try store.saveItems(next)
             items = next
             errorMessage = nil
             showToast(toast)
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -231,7 +237,7 @@ struct VaultView: View {
         }
         .sheet(item: $editorDraft) { draft in
             VaultEditorSheet(draft: draft) { saved in
-                controller.upsert(saved)
+                controller.upsert(saved) ? nil : (controller.errorMessage ?? "Couldn't save item to vault.")
             }
         }
         .onChange(of: controller.isUnlocked) { _, unlocked in
@@ -878,9 +884,10 @@ private struct VaultEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: VaultEditorDraft
     @State private var showSecret = false
-    let onSave: (VaultItem) -> Void
+    @State private var saveError: String?
+    let onSave: (VaultItem) -> String?
 
-    init(draft: VaultEditorDraft, onSave: @escaping (VaultItem) -> Void) {
+    init(draft: VaultEditorDraft, onSave: @escaping (VaultItem) -> String?) {
         _draft = State(initialValue: draft)
         self.onSave = onSave
     }
@@ -967,6 +974,15 @@ private struct VaultEditorSheet: View {
                             )
                     }
                 }
+            }
+
+            if let saveError {
+                Text(saveError)
+                    .font(BrianFont.ui(12))
+                    .foregroundStyle(Color.red)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             HStack {
@@ -1111,8 +1127,12 @@ private struct VaultEditorSheet: View {
             createdAt: draft.createdAt ?? Date(),
             updatedAt: Date()
         )
-        onSave(item)
-        dismiss()
+        if let error = onSave(item) {
+            saveError = error
+        } else {
+            saveError = nil
+            dismiss()
+        }
     }
 }
 #endif
