@@ -654,23 +654,23 @@ final class DesktopModel: ObservableObject {
         home.nightlyDreamEnabled = enabled
         guard workbench.remoteEndpoint != nil || !executablePath.isEmpty else { return }
         let routinePrompt = HomePinboardStore.nightlyDreamRoutinePrompt
-        let existing = workbench.routines.filter { $0.type == "task" && $0.payload == routinePrompt }
+        let allDreamRoutines = workbench.routines.filter { HomePinboardStore.isNightlyDreamRoutine($0) }
+        let currentRoutines = allDreamRoutines.filter { $0.payload == routinePrompt }
+        let legacyRoutines = allDreamRoutines.filter { $0.payload != routinePrompt }
+        var commands: [BrianCliCommand] = []
         if enabled {
-            guard existing.isEmpty else { return }
-            workbench.perform(
-                .routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true),
-                executablePath: executablePath,
-                workingDirectory: workingDirectory
-            )
-        } else {
-            for routine in existing {
-                workbench.perform(
-                    .routinesRemove(id: routine.id),
-                    executablePath: executablePath,
-                    workingDirectory: workingDirectory
-                )
+            commands.append(contentsOf: legacyRoutines.map { .routinesRemove(id: $0.id) })
+            if currentRoutines.isEmpty {
+                commands.append(.routinesAdd(text: routinePrompt, when: "tomorrow 2am", every: "daily", task: true))
             }
+        } else {
+            commands.append(contentsOf: allDreamRoutines.map { .routinesRemove(id: $0.id) })
         }
+        workbench.performSequence(
+            commands,
+            executablePath: executablePath,
+            workingDirectory: workingDirectory
+        )
     }
 
     private func openRPC(executable: URL) {

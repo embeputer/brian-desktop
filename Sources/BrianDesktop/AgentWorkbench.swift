@@ -25,11 +25,16 @@ final class AgentWorkbench: ObservableObject {
     var onSkillsChanged: (() -> Void)?
 
     func reload(executablePath: String, workingDirectory: URL) {
-        run(nil, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
+        run([], executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
     }
 
     func perform(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
-        run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
+        run([command], executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
+    }
+
+    func performSequence(_ commands: [BrianCliCommand], executablePath: String, workingDirectory: URL) {
+        guard !commands.isEmpty else { return }
+        run(commands, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: true)
     }
 
     func installStarterSkill(
@@ -90,7 +95,7 @@ final class AgentWorkbench: ObservableObject {
     }
 
     func capture(_ command: BrianCliCommand, executablePath: String, workingDirectory: URL) {
-        run(command, executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: false)
+        run([command], executablePath: executablePath, workingDirectory: workingDirectory, reloadAfter: false)
     }
 
     func clearSearch() {
@@ -171,7 +176,7 @@ final class AgentWorkbench: ObservableObject {
     }
 
     private func run(
-        _ command: BrianCliCommand?,
+        _ commands: [BrianCliCommand],
         executablePath: String,
         workingDirectory: URL,
         reloadAfter: Bool
@@ -185,17 +190,18 @@ final class AgentWorkbench: ObservableObject {
         guard !busy else { return }
         busy = true
         let environment = ProcessInfo.processInfo.environment
-        let mutatesSkills: Bool
-        switch command {
-        case .skillNew, .skillAdd, .skillRemove:
-            mutatesSkills = true
-        default:
-            mutatesSkills = false
+        let mutatesSkills = commands.contains { command in
+            switch command {
+            case .skillNew, .skillAdd, .skillRemove:
+                return true
+            default:
+                return false
+            }
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let client = Self.client(path: path, workingDirectory: workingDirectory, environment: environment, remoteEndpoint: endpoint)
             var commandNotice: String?
-            if let command {
+            for command in commands {
                 do {
                     commandNotice = Self.describe(try client.run(command))
                 } catch {

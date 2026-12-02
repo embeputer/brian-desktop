@@ -83,9 +83,18 @@ final class HomePinboardStore: ObservableObject {
     private let importedRunsKey = "brian.desktop.dream.importedRuns.v1"
     private var importedRunIDs: [String] = []
 
-    static let nightlyDreamRoutinePrompt = "Nightly dream: review recent conversations, memory, and skills in ~/.brian/agent/skills, distill durable facts into ~/.brian/memory, refine or tidy any skills worth updating, and write a concise morning briefing."
+    static let nightlyDreamRoutinePrompt = "Nightly dream: review recent conversations, ~/.brian/memory, and ~/.brian/agent/skills. Distill new durable facts, preferences, people, and decisions into ~/.brian/memory; actively refine existing memory notes by updating outdated facts in place, resolving contradictions, merging overlapping or duplicate notes, and pruning stale or resolved clutter; refine or tidy any skills worth updating; and write a concise morning briefing (noting key memory refinements)."
+    static let legacyNightlyDreamRoutinePrompts: Set<String> = [
+        "Nightly dream: review recent conversations, memory, and skills in ~/.brian/agent/skills, distill durable facts into ~/.brian/memory, refine or tidy any skills worth updating, and write a concise morning briefing."
+    ]
     static let proactiveScoutRoutinePrompt = "Proactive scout: read all folders in ~/.brian/memory (including interests, people, projects, and life notes) and check for ONE concrete, high-signal, time-sensitive opportunity or action you can take for the user (an upcoming event, tournament, deadline, release, or follow-up). Never send generic advice or filler. If nothing passes a high bar, reply with exactly NOTHING_WORTH_INTERRUPTING. Otherwise reply with a short title on the first line, 2-3 sentences of specifics, and end with a concrete yes/no offer to act."
     static let quietScoutSentinel = "NOTHING_WORTH_INTERRUPTING"
+
+    static func isNightlyDreamRoutine(_ routine: RoutineSummary) -> Bool {
+        routine.type == "task"
+            && (routine.payload == nightlyDreamRoutinePrompt
+                || legacyNightlyDreamRoutinePrompts.contains(routine.payload))
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -196,7 +205,7 @@ final class HomePinboardStore: ObservableObject {
     func importNightlyDreamRuns(_ runs: [RoutineRunSummary], routines: [RoutineSummary]) -> Int {
         let dreamRoutineIDs = Set(
             routines
-                .filter { $0.type == "task" && $0.payload == Self.nightlyDreamRoutinePrompt }
+                .filter { Self.isNightlyDreamRoutine($0) }
                 .map(\.id)
         )
         let scoutRoutineIDs = Set(
@@ -268,12 +277,13 @@ final class HomePinboardStore: ObservableObject {
 
     static func dreamPrompt(activeGoals: [BrianGoal]) -> String {
         var prompt = """
-        Run a Dream consolidation pass:
-        1. Review our recent conversation and my memory vault (~/.brian/memory).
-        2. Distill any new durable facts, preferences, people, or decisions into concise memory notes (avoid duplicates).
-        3. Review recently created or used skills in ~/.brian/agent/skills/ — refine any that need clearer steps, merge duplicates, or create a skill for a repeated workflow worth keeping.
-        4. Identify up to 3 high-signal things I should know or act on next.
-        5. Reply with a short, crisp briefing (3–5 bullet points max) I can pin to my Home board.
+        Run a Dream consolidation and memory-refinement pass:
+        1. Review our recent conversation and scan my existing memory vault (~/.brian/memory).
+        2. Distill any new durable facts, preferences, people, projects, or decisions into concise memory notes.
+        3. Refine existing memories in ~/.brian/memory: update outdated facts in place, resolve contradictions using the latest truth, merge overlapping or duplicate notes, keep folder organization clean, and prune stale, one-off, or resolved clutter.
+        4. Review recently created or used skills in ~/.brian/agent/skills/ — refine any that need clearer steps, merge duplicates, or create a skill for a repeated workflow worth keeping.
+        5. Identify up to 3 high-signal things I should know or act on next.
+        6. Reply with a short, crisp briefing (3–5 bullet points max, briefly noting any memory refinements made) I can pin to my Home board.
         """
         let openGoals = activeGoals.filter { !$0.completed }
         if !openGoals.isEmpty {
