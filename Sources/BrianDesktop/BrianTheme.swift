@@ -644,9 +644,10 @@ struct SubtleIconButton: View {
                     active ? BrianTheme.selectedFill : (hovering ? BrianTheme.hoverFill : .clear),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
+                .animation(BrianMotion.hover, value: hovering)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrianPressStyle())
         .help(label)
         .accessibilityLabel(label)
         .onHover { hovering = $0 }
@@ -769,13 +770,14 @@ struct BrianSegmentedControl<Option: Identifiable & Hashable>: View {
     let options: [Option]
     let label: (Option) -> String
     @Binding var selection: Option
+    @Namespace private var selectionNamespace
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options) { option in
                 let active = option == selection
                 Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
+                    withAnimation(BrianMotion.select) {
                         selection = option
                     }
                 } label: {
@@ -793,6 +795,7 @@ struct BrianSegmentedControl<Option: Identifiable & Hashable>: View {
                                             .strokeBorder(BrianTheme.border, lineWidth: 0.75)
                                     )
                                     .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "segment-selection", in: selectionNamespace)
                             }
                         }
                         .contentShape(Capsule())
@@ -801,6 +804,7 @@ struct BrianSegmentedControl<Option: Identifiable & Hashable>: View {
             }
         }
         .padding(2)
+        .animation(BrianMotion.select, value: selection)
         .background(BrianTheme.surface, in: Capsule())
         .overlay(
             Capsule()

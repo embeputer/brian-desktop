@@ -156,7 +156,30 @@ struct ContentView: View {
     private var workspace: some View {
         mainCanvas
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(BrianTheme.canvas.ignoresSafeArea())
+            .background {
+                ZStack {
+                    BrianTheme.canvas
+                    BrianAmbientGlow(state: brianBlobState)
+                }
+                .ignoresSafeArea()
+            }
+    }
+
+    private var currentMood: BrianMood {
+        BrianMood.current(for: brianBlobState)
+    }
+
+    /// Identity of the visible page, so switching tabs plays the page transition.
+    private var pageKey: String {
+        switch destination {
+        case .chat:
+            if model.activeProjectID == nil && brianTabMode == .board { return "board" }
+            return "chat-\(model.activeProjectID?.uuidString ?? "home")"
+        case .goals: return "goals"
+        case .integrations: return "integrations"
+        case .vault: return "vault"
+        case .section(let section): return "section-\(section.rawValue)"
+        }
     }
 
     // MARK: - Floating Navigation Pill
@@ -167,34 +190,40 @@ struct ContentView: View {
             NavPillIconButton(
                 icon: .memory,
                 label: "Memory",
-                selected: destination == .section(.memory)
+                selected: destination == .section(.memory),
+                mood: currentMood
             ) { destination = .section(.memory) }
             NavPillIconButton(
                 icon: .goals,
                 label: "Goals",
-                selected: destination == .goals
+                selected: destination == .goals,
+                mood: currentMood
             ) { destination = .goals }
             NavPillIconButton(
                 icon: .routines,
                 label: "Routines",
-                selected: destination == .section(.routines)
+                selected: destination == .section(.routines),
+                mood: currentMood
             ) { destination = .section(.routines) }
             NavPillIconButton(
                 icon: .integrations,
                 label: "Integrations",
-                selected: destination == .integrations
+                selected: destination == .integrations,
+                mood: currentMood
             ) { destination = .integrations }
             NavPillIconButton(
                 icon: .vault,
                 label: "Vault",
-                selected: destination == .vault
+                selected: destination == .vault,
+                mood: currentMood
             ) { destination = .vault }
 
             if model.settings?.mode != .remote {
                 NavPillIconButton(
                     icon: .folder,
                     label: "Projects",
-                    selected: destination == .chat && model.activeProjectID != nil
+                    selected: destination == .chat && model.activeProjectID != nil,
+                    mood: currentMood
                 ) {
                     showsProjectsPopover.toggle()
                 }
@@ -211,6 +240,7 @@ struct ContentView: View {
                 .strokeBorder(BrianTheme.border, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+        .shadow(color: currentMood.primary.opacity(0.12), radius: 18, y: 6)
     }
 
     private var navPillBlobButton: some View {
@@ -222,13 +252,18 @@ struct ContentView: View {
         } label: {
             BrianMark(size: 18, state: brianBlobState)
                 .frame(width: 32, height: 32)
-                .background(
-                    homeActive ? BrianTheme.accent.opacity(0.14) : Color.clear,
-                    in: Circle()
-                )
+                .background {
+                    if homeActive {
+                        Circle()
+                            .fill(currentMood.linear)
+                            .opacity(0.24)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+                .animation(BrianMotion.select, value: homeActive)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrianPressStyle())
         .help(blobStore.displayName)
         .accessibilityLabel(blobStore.displayName)
     }
@@ -310,6 +345,20 @@ struct ContentView: View {
         VStack(spacing: 0) {
             canvasTopBar
 
+            ZStack {
+                pageContent
+                    .id(pageKey)
+                    .transition(.brianPage)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .animation(BrianMotion.page, value: pageKey)
+    }
+
+    /// One container (not a Group) so the page transition applies to the page as a
+    /// whole, while in-page swaps like empty home → transcript just crossfade.
+    private var pageContent: some View {
+        ZStack {
             switch destination {
             case .chat:
                 if model.activeProjectID == nil && brianTabMode == .board {
@@ -372,8 +421,7 @@ struct ContentView: View {
                     }
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: destination)
-        .animation(.easeInOut(duration: 0.2), value: brianTabMode)
+        .animation(BrianMotion.page, value: model.snapshot.messages.isEmpty)
     }
 
     private var canvasTopBar: some View {
@@ -526,6 +574,7 @@ struct ContentView: View {
                 } else {
                     HStack(spacing: 12) {
                         BrianMark(size: 34, state: brianBlobState)
+                            .background(BrianHalo(mood: currentMood, size: 38, pulsing: brianBlobState != .idle))
                         Text(greetingText)
                             .font(NewSpiritFont.font(size: 32))
                             .foregroundStyle(BrianTheme.ink)
@@ -563,6 +612,17 @@ struct ContentView: View {
 
     // MARK: - Centered Transcript
 
+    /// Brian is working but hasn't produced any words yet.
+    private var showsThinkingRow: Bool {
+        guard model.snapshot.phase == .streaming else { return false }
+        guard let last = model.snapshot.messages.last else { return true }
+        switch last.role {
+        case .user: return true
+        case .assistant: return last.text.isEmpty
+        case .status: return false
+        }
+    }
+
     private var isReturnGreetingActive: Bool {
         showsReturnGreeting && !model.snapshot.messages.isEmpty && model.snapshot.phase != .streaming
     }
@@ -596,7 +656,14 @@ struct ContentView: View {
                             )
                             .id(message.id)
                         }
+
+                        if showsThinkingRow {
+                            BrianThinkingRow(name: blobStore.displayName)
+                                .id("brian-thinking")
+                                .transition(.opacity.combined(with: .offset(y: 8)))
+                        }
                     }
+                    .animation(BrianMotion.message, value: showsThinkingRow)
                     .frame(maxWidth: 680, alignment: .leading)
                     .padding(.horizontal, 32)
                     .padding(.top, 16)
@@ -614,8 +681,14 @@ struct ContentView: View {
                 }
                 .onChange(of: scrollToken) { _, _ in
                     guard let last = model.snapshot.messages.last else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.92)) {
                         proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+                .onChange(of: showsThinkingRow) { _, thinking in
+                    guard thinking else { return }
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.92)) {
+                        proxy.scrollTo("brian-thinking", anchor: .bottom)
                     }
                 }
                 .onChange(of: showsReturnGreeting) { _, showing in
@@ -651,6 +724,7 @@ struct ContentView: View {
 
                     HStack(spacing: 12) {
                         BrianMark(size: 34, state: brianBlobState)
+                            .background(BrianHalo(mood: currentMood, size: 38, pulsing: brianBlobState != .idle))
                         Text(greetingText)
                             .font(NewSpiritFont.font(size: 32))
                             .foregroundStyle(BrianTheme.ink)
@@ -925,7 +999,8 @@ struct ContentView: View {
                                     .strokeBorder(BrianTheme.border, lineWidth: 1)
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrianPressStyle())
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
                     .help("Stop generating")
                     .accessibilityLabel("Stop")
                 }
@@ -934,14 +1009,22 @@ struct ContentView: View {
                     submitComposer()
                 } label: {
                     BrianIcon(kind: .arrowUp, size: 14, strokeWidth: 2.0)
-                        .foregroundStyle(BrianTheme.onAccent)
+                        .foregroundStyle(canSend ? Color.white : BrianTheme.onAccent)
                         .frame(width: 30, height: 30)
-                        .background(
-                            canSend ? BrianTheme.accent : BrianTheme.accent.opacity(0.24),
-                            in: Circle()
-                        )
+                        .background {
+                            ZStack {
+                                Circle().fill(BrianTheme.accent.opacity(0.24))
+                                Circle()
+                                    .fill(currentMood.linear)
+                                    .opacity(canSend ? 1 : 0)
+                            }
+                        }
+                        .shadow(color: currentMood.primary.opacity(canSend ? 0.45 : 0), radius: 8, y: 2)
+                        .scaleEffect(canSend ? 1 : 0.92)
+                        .animation(BrianMotion.select, value: canSend)
+                        .animation(.easeInOut(duration: 0.8), value: currentMood)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BrianPressStyle(pressedScale: 0.84))
                 .disabled(!canSend)
                 .keyboardShortcut(.return, modifiers: [.command])
                 .help(isStreaming ? "Send while working (⌘↩)" : "Send (⌘↩)")
@@ -957,6 +1040,14 @@ struct ContentView: View {
                 .strokeBorder(composerFocused ? BrianTheme.borderStrong : BrianTheme.border, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+        .brianAura(
+            cornerRadius: 22,
+            mood: currentMood,
+            strength: isStreaming ? 0.85 : (composerFocused ? 0.42 : 0),
+            spinning: isStreaming
+        )
+        .animation(BrianMotion.select, value: isStreaming)
+        .animation(BrianMotion.select, value: attachments.count)
     }
 
     private func submitComposer() {
@@ -1651,6 +1742,7 @@ private struct MessageRow: View {
     let canFork: Bool
     let onFork: (String) -> Void
     @State private var copied = false
+    @State private var hovering = false
 
     var body: some View {
         switch message.role {
@@ -1666,6 +1758,11 @@ private struct MessageRow: View {
                     .padding(.vertical, 10)
                     .background(BrianTheme.userBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+            .brianMessageEntrance(id: message.id, fromUser: true)
+
+        case .assistant where message.text.isEmpty && !message.isComplete:
+            // The thinking indicator stands in until the first words arrive.
+            Color.clear.frame(height: 0)
 
         case .assistant:
             VStack(alignment: .leading, spacing: 10) {
@@ -1709,9 +1806,17 @@ private struct MessageRow: View {
                         Spacer()
                     }
                     .padding(.top, 2)
+                    .opacity(hovering || copied ? 1 : 0)
+                    .offset(y: hovering || copied ? 0 : -3)
+                    .allowsHitTesting(hovering || copied)
+                    .animation(BrianMotion.hover, value: hovering)
+                    .animation(BrianMotion.hover, value: copied)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .brianMessageEntrance(id: message.id, fromUser: false)
 
         case .status:
             if let run = subBrianRun {
@@ -1916,6 +2021,7 @@ private struct NavPillIconButton: View {
     let icon: BrianIcon.Kind
     let label: String
     let selected: Bool
+    var mood: BrianMood = .timeOfDay()
     let action: () -> Void
     @State private var hovering = false
 
@@ -1924,15 +2030,25 @@ private struct NavPillIconButton: View {
             BrianIcon(kind: icon, size: 15, strokeWidth: selected ? 1.9 : 1.6)
                 .foregroundStyle(selected ? BrianTheme.accent : (hovering ? BrianTheme.ink : BrianTheme.secondaryInk))
                 .frame(width: 32, height: 32)
-                .background(
-                    selected
-                        ? BrianTheme.accent.opacity(0.14)
-                        : (hovering ? BrianTheme.hoverFill : Color.clear),
-                    in: Circle()
-                )
+                .background {
+                    ZStack {
+                        Circle()
+                            .fill(BrianTheme.hoverFill)
+                            .opacity(hovering && !selected ? 1 : 0)
+                        if selected {
+                            Circle()
+                                .fill(mood.linear)
+                                .opacity(0.24)
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
+                    }
+                }
+                .scaleEffect(hovering && !selected ? 1.06 : 1)
+                .animation(BrianMotion.hover, value: hovering)
+                .animation(BrianMotion.select, value: selected)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrianPressStyle())
         .help(label)
         .accessibilityLabel(label)
         .onHover { hovering = $0 }
