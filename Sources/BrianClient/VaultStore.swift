@@ -202,14 +202,14 @@ public struct VaultItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// Non-secret summary safe to display in lists or share with an agent when listing vault labels.
-    /// Never includes passwords, full card numbers, CVVs, TOTP secrets, or note bodies.
+    /// Never includes passwords, full card numbers, CVVs, TOTP secrets, note bodies, or URL credentials/query tokens.
     public var redactedSummary: VaultItemSummary {
         VaultItemSummary(
             id: id,
             kind: kind,
             title: title,
             subtitle: safeSubtitle,
-            url: kind == .login ? url : "",
+            url: kind == .login ? Self.normalizedHost(from: url) : "",
             bankName: kind == .card ? bankName : "",
             cardBrand: kind == .card ? cardBrand : "",
             lastFour: kind == .card ? lastFour : "",

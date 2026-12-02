@@ -138,13 +138,14 @@ final class VaultTests: XCTestCase {
         let login = VaultItem(
             kind: .login,
             title: "GitHub",
-            url: "https://www.github.com/login",
+            url: "https://user:secret@www.github.com/login?token=abc",
             username: "em",
             password: "pw",
             autoApprove: true
         )
         XCTAssertTrue(login.effectiveAutoApprove)
         XCTAssertTrue(login.redactedSummary.autoApprove)
+        XCTAssertEqual(login.redactedSummary.url, "github.com")
         XCTAssertTrue(login.matchesDomain("github.com"))
         XCTAssertTrue(login.matchesDomain("https://gist.github.com/em"))
         XCTAssertTrue(login.matchesDomain("www.github.com"))
