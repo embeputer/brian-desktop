@@ -1125,20 +1125,22 @@ private struct VaultEditorSheet: View {
     }
 
     private func save() {
+        let isLogin = draft.kind == .login
+        let isCard = draft.kind == .card
         let item = VaultItem(
             id: draft.existingID ?? UUID(),
             kind: draft.kind,
             title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
-            url: draft.url.trimmingCharacters(in: .whitespacesAndNewlines),
-            username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: draft.password,
-            bankName: draft.bankName.trimmingCharacters(in: .whitespacesAndNewlines),
-            cardholderName: draft.cardholderName.trimmingCharacters(in: .whitespacesAndNewlines),
-            cardNumber: draft.cardNumber.trimmingCharacters(in: .whitespacesAndNewlines),
-            expiryMonth: draft.expiryMonth.trimmingCharacters(in: .whitespacesAndNewlines),
-            expiryYear: draft.expiryYear.trimmingCharacters(in: .whitespacesAndNewlines),
-            cvv: draft.cvv.trimmingCharacters(in: .whitespacesAndNewlines),
-            billingZip: draft.billingZip.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: isLogin ? draft.url.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            username: isLogin ? draft.username.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            password: isLogin ? draft.password : "",
+            bankName: isCard ? draft.bankName.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            cardholderName: isCard ? draft.cardholderName.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            cardNumber: isCard ? draft.cardNumber.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            expiryMonth: isCard ? draft.expiryMonth.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            expiryYear: isCard ? draft.expiryYear.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            cvv: isCard ? draft.cvv.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            billingZip: isCard ? draft.billingZip.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             notes: draft.notes,
             createdAt: draft.createdAt ?? Date(),
             updatedAt: Date()
