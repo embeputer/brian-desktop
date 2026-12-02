@@ -129,11 +129,13 @@ final class VaultController: ObservableObject {
         touchActivity()
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(value, forType: .string)
+        let item = NSPasteboardItem()
+        item.setString(value, forType: .string)
         if autoClear {
-            pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-            pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+            item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+            item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         }
+        pb.writeObjects([item])
         let changeCount = pb.changeCount
 
         if autoClear {
