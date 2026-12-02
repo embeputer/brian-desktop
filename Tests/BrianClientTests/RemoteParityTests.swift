@@ -108,4 +108,10 @@ final class RemoteParityTests: XCTestCase {
         XCTAssertEqual(reducer.snapshot.subBrianRuns[0].tasks[1].output, "No SQL issues.")
         XCTAssertEqual(reducer.snapshot.activeSubBrianCount, 0)
     }
+
+    func testMcpToggleAndAuthLogoutCliArguments() throws {
+        XCTAssertEqual(try BrianCli.arguments(for: .mcpEnable(name: "linear")), ["mcp", "enable", "linear"])
+        XCTAssertEqual(try BrianCli.arguments(for: .mcpDisable(name: "linear")), ["mcp", "disable", "linear"])
+        XCTAssertEqual(try BrianCli.arguments(for: .authLogout(provider: "xai")), ["auth", "logout", "xai"])
+    }
 }

@@ -44,6 +44,8 @@ struct BrianDesktopApp: App {
             TabView {
                 GeneralSettingsView(model: model)
                     .tabItem { Label("General", systemImage: "gearshape") }
+                ProvidersAndModelsSettingsView(model: model)
+                    .tabItem { Label("Providers & Models", systemImage: "cpu") }
                 AppearanceSettingsView()
                     .tabItem { Label("Appearance", systemImage: "paintbrush") }
                 QuickChatSettingsView(controller: quickChat)

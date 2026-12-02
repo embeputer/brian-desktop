@@ -73,9 +73,11 @@ struct GoalsPage: View {
                     showsNewGoal = true
                 }
             }
-            .padding(.horizontal, 36)
+            .frame(maxWidth: 740)
+            .padding(.horizontal, 32)
             .padding(.top, 24)
             .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
 
             Rectangle()
                 .fill(BrianTheme.border)
@@ -88,10 +90,10 @@ struct GoalsPage: View {
                             BrianIcon(kind: .goals, size: 26, strokeWidth: 1.4)
                                 .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
                             Text(tab == .active ? "No active goals" : "No completed goals")
-                                .font(.system(size: 14, weight: .medium))
+                                .font(BrianFont.ui(14, weight: .medium))
                                 .foregroundStyle(BrianTheme.ink)
                             Text(tab == .active ? "Track outcomes you want Brian to push forward with you." : "Completed goals will appear here.")
-                                .font(.system(size: 12.5))
+                                .font(BrianFont.ui(12.5))
                                 .foregroundStyle(BrianTheme.secondaryInk)
                             if tab == .active {
                                 BrianSecondaryButton(title: "Create a goal", icon: .plus) {
@@ -124,10 +126,11 @@ struct GoalsPage: View {
                         }
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 740, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.top, 16)
+                .padding(.bottom, 96)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
         }
         .background(BrianTheme.canvas)
@@ -442,9 +445,11 @@ struct IntegrationsPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 36)
+            .frame(maxWidth: 740)
+            .padding(.horizontal, 32)
             .padding(.top, 24)
             .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
 
             Rectangle()
                 .fill(BrianTheme.border)
@@ -459,10 +464,11 @@ struct IntegrationsPage: View {
                         SkillsSection(model: model, workbench: workbench, onAddSkill: { showsAddSkill = true })
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 740, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.top, 24)
+                .padding(.bottom, 96)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
 
             if !workbench.notice.isEmpty {
@@ -544,9 +550,11 @@ struct AgentSectionPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 36)
+            .frame(maxWidth: 740)
+            .padding(.horizontal, 32)
             .padding(.top, 24)
             .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
 
             Rectangle()
                 .fill(BrianTheme.border)
@@ -554,23 +562,25 @@ struct AgentSectionPage: View {
 
             ScrollView {
                 sectionBody
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: 740, alignment: .leading)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 24)
+                    .padding(.bottom, 96)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
 
-            if !workbench.notice.isEmpty {
+            if !workbench.notice.isEmpty && section != .memory {
                 Rectangle()
                     .fill(BrianTheme.border)
                     .frame(height: 1)
                 Text(workbench.notice)
-                    .font(.caption)
+                    .font(BrianFont.ui(12))
                     .foregroundStyle(BrianTheme.secondaryInk)
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 12)
+                    .frame(maxWidth: 740, alignment: .leading)
+                    .padding(.horizontal, 32)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
             }
         }
         .onAppear { reload() }
@@ -1161,83 +1171,275 @@ private struct MemorySection: View {
     @ObservedObject var workbench: AgentWorkbench
     @State private var query = ""
 
+    private var displayedNotes: [MemoryNoteSummary] {
+        if !workbench.searchResults.isEmpty {
+            return workbench.searchResults
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty {
+            return workbench.notes
+        }
+        return workbench.notes.filter {
+            $0.relativePath.lowercased().contains(trimmed)
+                || $0.name.lowercased().contains(trimmed)
+                || $0.folder.lowercased().contains(trimmed)
+                || $0.tags.contains { $0.lowercased().contains(trimmed) }
+        }
+    }
+
+    private var groupedNotes: [(folder: String, notes: [MemoryNoteSummary])] {
+        let grouped = Dictionary(grouping: displayedNotes) { note -> String in
+            let folder = note.folder.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !folder.isEmpty { return folder }
+            let components = note.relativePath.split(separator: "/")
+            return components.count > 1 ? String(components[0]) : "General"
+        }
+        return grouped
+            .map { (folder: $0.key, notes: $0.value.sorted { $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath) == .orderedAscending }) }
+            .sorted { $0.folder.localizedCaseInsensitiveCompare($1.folder) == .orderedAscending }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 8) {
-                BrianField(placeholder: "Search memory vault…", text: $query)
-                    .onSubmit { runSearch() }
-                BrianSecondaryButton(title: "Search", disabled: workbench.busy) {
-                    runSearch()
+        VStack(alignment: .leading, spacing: 20) {
+            if let openPath = workbench.selectedNotePath {
+                noteReaderCard(path: openPath)
+            } else {
+                searchHeader
+
+                if displayedNotes.isEmpty {
+                    emptyState
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(groupedNotes, id: \.folder) { group in
+                            folderSection(folder: group.folder, notes: group.notes)
+                        }
+                    }
                 }
-            }
-
-            if let status = workbench.status {
-                Text("\(status.memoryNotes) notes in the vault")
-                    .font(.system(size: 12))
-                    .foregroundStyle(BrianTheme.secondaryInk)
-            }
-
-            if !workbench.searchResults.isEmpty {
-                noteList(workbench.searchResults, title: "Matches")
-            }
-
-            if !workbench.notes.isEmpty {
-                noteList(workbench.notes, title: "Notes")
-            } else if workbench.searchResults.isEmpty {
-                VStack(spacing: 8) {
-                    BrianIcon(kind: .memory, size: 24, strokeWidth: 1.4)
-                        .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
-                    Text("No memory notes yet")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(BrianTheme.ink)
-                    Text("Notes you add or Brian remembers will appear here.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(BrianTheme.secondaryInk)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
             }
         }
     }
 
+    private var searchHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                BrianIcon(kind: .memory, size: 14, strokeWidth: 1.65)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                TextField("Search memory vault…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(BrianFont.ui(13.5))
+                    .foregroundStyle(BrianTheme.ink)
+                    .onSubmit { runSearch() }
+                if !query.isEmpty || !workbench.searchResults.isEmpty {
+                    Button {
+                        query = ""
+                        workbench.clearSearch()
+                    } label: {
+                        BrianIcon(kind: .close, size: 11, strokeWidth: 1.8)
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(BrianTheme.elevated, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+            )
+
+            BrianSecondaryButton(title: "Search", disabled: workbench.busy) {
+                runSearch()
+            }
+
+            if let count = workbench.status?.memoryNotes ?? (workbench.notes.isEmpty ? nil : workbench.notes.count) {
+                Text("\(count) \(count == 1 ? "note" : "notes")")
+                    .font(BrianFont.ui(11.5, weight: .medium))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(BrianTheme.surface, in: Capsule())
+            }
+        }
+    }
+
+    private func folderSection(folder: String, notes: [MemoryNoteSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                BrianIcon(kind: .folder, size: 12.5, strokeWidth: 1.65)
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                Text(folder)
+                    .font(BrianFont.ui(12, weight: .semibold))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                Text("\(notes.count)")
+                    .font(BrianFont.ui(11))
+                    .foregroundStyle(BrianTheme.secondaryInk.opacity(0.75))
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                    MemoryNoteRow(note: note) {
+                        workbench.loadNoteContent(
+                            note: note.relativePath,
+                            executablePath: model.executablePath,
+                            workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
+                        )
+                    }
+                    if index < notes.count - 1 {
+                        Rectangle()
+                            .fill(BrianTheme.border)
+                            .frame(height: 1)
+                            .padding(.leading, 14)
+                    }
+                }
+            }
+            .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+            )
+        }
+    }
+
+    private func noteReaderCard(path: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Button {
+                    workbench.clearSelectedNote()
+                } label: {
+                    HStack(spacing: 5) {
+                        BrianIcon(kind: .arrowLeft, size: 12.5, strokeWidth: 1.8)
+                        Text("All notes")
+                            .font(BrianFont.ui(12.5, weight: .medium))
+                    }
+                    .foregroundStyle(BrianTheme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(BrianTheme.surface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Text(path)
+                    .font(BrianFont.ui(12))
+                    .foregroundStyle(BrianTheme.secondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer()
+
+                if let body = workbench.selectedNoteContent, !body.isEmpty {
+                    SubtleIconButton(icon: .copy, label: "Copy note") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(body, forType: .string)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                if workbench.isLoadingNote {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading note…")
+                            .font(BrianFont.ui(13))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 24)
+                } else if let content = workbench.selectedNoteContent {
+                    MarkdownText(text: content)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrianTheme.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(BrianTheme.border, lineWidth: 1)
+            )
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            BrianIcon(kind: .memory, size: 24, strokeWidth: 1.4)
+                .foregroundStyle(BrianTheme.secondaryInk.opacity(0.6))
+            Text(query.isEmpty ? "No memory notes yet" : "No matching notes")
+                .font(BrianFont.ui(14, weight: .medium))
+                .foregroundStyle(BrianTheme.ink)
+            Text(query.isEmpty
+                ? "Notes you add or Brian remembers will appear here."
+                : "Try a different keyword or clear the search.")
+                .font(BrianFont.ui(12.5))
+                .foregroundStyle(BrianTheme.secondaryInk)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
+    }
+
     private func runSearch() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            workbench.clearSearch()
+            return
+        }
         workbench.searchMemory(
-            text: query,
+            text: trimmed,
             executablePath: model.executablePath,
             workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
         )
     }
+}
 
-    private func noteList(_ items: [MemoryNoteSummary], title: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(BrianTheme.secondaryInk)
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, note in
-                    Button {
-                        workbench.capture(
-                            .memoryShow(note: note.relativePath),
-                            executablePath: model.executablePath,
-                            workingDirectory: URL(fileURLWithPath: model.workingDirectoryPath)
-                        )
-                    } label: {
-                        HStack {
-                            Text(note.relativePath)
-                                .font(.system(size: 13))
-                                .foregroundStyle(BrianTheme.ink)
-                            Spacer()
+private struct MemoryNoteRow: View {
+    let note: MemoryNoteSummary
+    let onOpen: () -> Void
+    @State private var hovering = false
+
+    private var displayTitle: String {
+        let base = note.name.isEmpty
+            ? URL(fileURLWithPath: note.relativePath).deletingPathExtension().lastPathComponent
+            : note.name
+        return base.hasSuffix(".md") ? String(base.dropLast(3)) : base
+    }
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(displayTitle)
+                        .font(BrianFont.ui(13.5, weight: .medium))
+                        .foregroundStyle(BrianTheme.ink)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(note.relativePath)
+                            .font(BrianFont.ui(11.5))
+                            .foregroundStyle(BrianTheme.secondaryInk)
+                            .lineLimit(1)
+                        ForEach(note.tags.prefix(3), id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(BrianFont.ui(10.5, weight: .medium))
+                                .foregroundStyle(BrianTheme.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(BrianTheme.accent.opacity(0.1), in: Capsule())
                         }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if index < items.count - 1 {
-                        Rectangle().fill(BrianTheme.border).frame(height: 1)
                     }
                 }
+                Spacer(minLength: 8)
+                BrianIcon(kind: .arrowRight, size: 12, strokeWidth: 1.7)
+                    .foregroundStyle(BrianTheme.secondaryInk.opacity(hovering ? 0.9 : 0.4))
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(hovering ? BrianTheme.hoverFill : Color.clear)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -1455,6 +1657,10 @@ private struct McpSection: View {
                         ForEach(Array(workbench.mcp.servers.enumerated()), id: \.element.id) { index, server in
                             McpServerRow(
                                 server: server,
+                                disabled: workbench.busy,
+                                onToggleEnabled: { enabled in
+                                    perform(enabled ? .mcpEnable(name: server.name) : .mcpDisable(name: server.name))
+                                },
                                 onSignIn: { perform(.mcpLogin(name: server.name)) },
                                 onSignOut: { perform(.mcpLogout(name: server.name)) },
                                 onRemove: { perform(.mcpRemove(name: server.name)) }
@@ -1567,6 +1773,8 @@ private struct McpSection: View {
 
 private struct McpServerRow: View {
     let server: McpServerSummary
+    let disabled: Bool
+    let onToggleEnabled: (Bool) -> Void
     let onSignIn: () -> Void
     let onSignOut: () -> Void
     let onRemove: () -> Void
@@ -1577,27 +1785,39 @@ private struct McpServerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(server.name)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(BrianTheme.ink)
-                    Text(server.state)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(BrianFont.ui(13.5, weight: .semibold))
+                        .foregroundStyle(server.enabled ? BrianTheme.ink : BrianTheme.secondaryInk)
+                    Text(server.enabled ? server.state : "disabled")
+                        .font(BrianFont.ui(11, weight: .medium))
                         .foregroundStyle(BrianTheme.secondaryInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(BrianTheme.surface, in: Capsule())
                 }
                 Text(server.transport)
-                    .font(.system(size: 12))
+                    .font(BrianFont.ui(12))
                     .foregroundStyle(BrianTheme.secondaryInk)
                     .lineLimit(1)
                 if let error = server.error, !error.isEmpty {
                     Text(error)
-                        .font(.system(size: 12))
+                        .font(BrianFont.ui(12))
                         .foregroundStyle(.red)
                         .lineLimit(2)
                 }
             }
             Spacer()
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { server.enabled },
+                    set: { onToggleEnabled($0) }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(disabled)
+            .help(server.enabled ? "Disable connector without disconnecting" : "Enable connector")
             BrianSecondaryButton(title: "Sign in", action: onSignIn)
             Button {
                 showsMenu.toggle()
