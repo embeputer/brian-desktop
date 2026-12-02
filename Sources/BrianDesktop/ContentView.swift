@@ -7,6 +7,7 @@ private enum WorkspaceDestination: Equatable {
     case chat
     case goals
     case integrations
+    case vault
     case section(AgentSection)
 }
 
@@ -59,6 +60,8 @@ struct ContentView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
+
+            VaultApprovalOverlay(controller: model.vault)
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.launchStep)
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: model.needsConversationalSetup)
@@ -106,6 +109,7 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             BrianHomeTabPersistence.recordActivity()
+            model.vault.shutdown()
             model.stop()
         }
         .onChange(of: brianTabMode) { _, newMode in
@@ -176,6 +180,11 @@ struct ContentView: View {
                 label: "Integrations",
                 selected: destination == .integrations
             ) { destination = .integrations }
+            NavPillIconButton(
+                icon: .vault,
+                label: "Vault",
+                selected: destination == .vault
+            ) { destination = .vault }
 
             if model.settings?.mode != .remote {
                 NavPillIconButton(
@@ -344,6 +353,11 @@ struct ContentView: View {
                 }
             case .integrations:
                 IntegrationsPage(model: model, workbench: model.workbench)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        floatingPillFadeFooter
+                    }
+            case .vault:
+                VaultView(controller: model.vault)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         floatingPillFadeFooter
                     }
@@ -604,11 +618,20 @@ struct ContentView: View {
     }
 
     private var floatingPillFadeFooter: some View {
-        floatingNavPill
-            .padding(.top, 32)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity)
-            .background(bottomFadeGradient)
+        VStack(spacing: 8) {
+            if !model.snapshot.pendingDialogs.isEmpty {
+                DialogBar(dialogs: model.snapshot.pendingDialogs) { dialog, confirmed, value in
+                    model.answerDialog(id: dialog.id, confirmed: confirmed, value: value)
+                }
+                .frame(maxWidth: 700)
+                .padding(.horizontal, 24)
+            }
+            floatingNavPill
+        }
+        .padding(.top, 32)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+        .background(bottomFadeGradient)
     }
 
     private func bottomComposerArea(placeholder: String) -> some View {

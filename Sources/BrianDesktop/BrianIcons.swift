@@ -34,6 +34,11 @@ struct BrianIcon: View {
         case server
         case refresh
         case info
+        case vault
+        case creditCard
+        case eye
+        case eyeOff
+        case trash
     }
 
     let kind: Kind
@@ -358,6 +363,70 @@ struct BrianIcon: View {
                 stem.addLine(to: CGPoint(x: 12, y: 16.5))
                 ctx.stroke(stem, with: .foreground, style: style)
                 ctx.fill(Path(ellipseIn: CGRect(x: 10.9, y: 7.2, width: 2.2, height: 2.2)), with: .foreground)
+
+            case .vault:
+                let body = Path(roundedRect: CGRect(x: 5, y: 10.5, width: 14, height: 10), cornerRadius: 2.8)
+                ctx.stroke(body, with: .foreground, style: style)
+                var shackle = Path()
+                shackle.move(to: CGPoint(x: 8.2, y: 10.5))
+                shackle.addLine(to: CGPoint(x: 8.2, y: 7.5))
+                shackle.addArc(
+                    center: CGPoint(x: 12, y: 7.5),
+                    radius: 3.8,
+                    startAngle: .degrees(180),
+                    endAngle: .degrees(0),
+                    clockwise: false
+                )
+                shackle.addLine(to: CGPoint(x: 15.8, y: 10.5))
+                ctx.stroke(shackle, with: .foreground, style: style)
+                ctx.fill(Path(ellipseIn: CGRect(x: 10.9, y: 14.2, width: 2.2, height: 2.2)), with: .foreground)
+
+            case .creditCard:
+                let card = Path(roundedRect: CGRect(x: 3, y: 5.5, width: 18, height: 13), cornerRadius: 2.5)
+                ctx.stroke(card, with: .foreground, style: style)
+                var stripe = Path()
+                stripe.move(to: CGPoint(x: 3, y: 9.8))
+                stripe.addLine(to: CGPoint(x: 21, y: 9.8))
+                stripe.move(to: CGPoint(x: 6.5, y: 14.5))
+                stripe.addLine(to: CGPoint(x: 11, y: 14.5))
+                ctx.stroke(stripe, with: .foreground, style: style)
+
+            case .eye:
+                var outer = Path()
+                outer.move(to: CGPoint(x: 2.5, y: 12))
+                outer.addQuadCurve(to: CGPoint(x: 21.5, y: 12), control: CGPoint(x: 12, y: 4.5))
+                outer.addQuadCurve(to: CGPoint(x: 2.5, y: 12), control: CGPoint(x: 12, y: 19.5))
+                ctx.stroke(outer, with: .foreground, style: style)
+                ctx.stroke(Path(ellipseIn: CGRect(x: 9.2, y: 9.2, width: 5.6, height: 5.6)), with: .foreground, style: style)
+
+            case .eyeOff:
+                var outer = Path()
+                outer.move(to: CGPoint(x: 2.5, y: 12))
+                outer.addQuadCurve(to: CGPoint(x: 21.5, y: 12), control: CGPoint(x: 12, y: 4.5))
+                outer.addQuadCurve(to: CGPoint(x: 2.5, y: 12), control: CGPoint(x: 12, y: 19.5))
+                ctx.stroke(outer, with: .foreground, style: style)
+                var slash = Path()
+                slash.move(to: CGPoint(x: 4, y: 4))
+                slash.addLine(to: CGPoint(x: 20, y: 20))
+                ctx.stroke(slash, with: .foreground, style: style)
+
+            case .trash:
+                var top = Path()
+                top.move(to: CGPoint(x: 4.5, y: 6.5))
+                top.addLine(to: CGPoint(x: 19.5, y: 6.5))
+                top.move(to: CGPoint(x: 9, y: 6.5))
+                top.addLine(to: CGPoint(x: 9.6, y: 4.2))
+                top.addLine(to: CGPoint(x: 14.4, y: 4.2))
+                top.addLine(to: CGPoint(x: 15, y: 6.5))
+                ctx.stroke(top, with: .foreground, style: style)
+                var bin = Path()
+                bin.move(to: CGPoint(x: 6.5, y: 6.5))
+                bin.addLine(to: CGPoint(x: 7.5, y: 19.2))
+                bin.addQuadCurve(to: CGPoint(x: 9.2, y: 20.5), control: CGPoint(x: 7.7, y: 20.5))
+                bin.addLine(to: CGPoint(x: 14.8, y: 20.5))
+                bin.addQuadCurve(to: CGPoint(x: 16.5, y: 19.2), control: CGPoint(x: 16.3, y: 20.5))
+                bin.addLine(to: CGPoint(x: 17.5, y: 6.5))
+                ctx.stroke(bin, with: .foreground, style: style)
             }
         }
         .frame(width: size, height: size)

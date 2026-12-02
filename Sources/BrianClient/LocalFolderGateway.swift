@@ -1,11 +1,18 @@
 import Foundation
 
-/// Exposes a single user-chosen local folder to a remote `brian serve` instance
-/// over an outbound SSE connection (`GET /v1/bridge/events` + `POST /v1/bridge/response`).
+/// Exposes an optional user-chosen local folder and/or the encrypted Vault to a remote `brian serve`
+/// instance over an outbound SSE connection (`GET /v1/bridge/events` + `POST /v1/bridge/response`).
 /// Every file operation is strictly sandboxed inside `rootURL`.
 public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    public typealias VaultActionHandler = (
+        _ action: String,
+        _ params: [String: Any],
+        _ completion: @escaping @Sendable (Result<Any, Error>) -> Void
+    ) -> Void
+
     public let endpoint: ServeEndpoint
-    public let rootURL: URL
+    public let rootURL: URL?
+    public let onVaultAction: VaultActionHandler?
 
     private let lock = NSLock()
     private let workQueue = DispatchQueue(label: "brian.local-folder-gateway")
@@ -14,10 +21,28 @@ public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchec
     private var sseBuffer = Data()
     private var stopped = false
 
-    public init(endpoint: ServeEndpoint, rootURL: URL) {
+    public init(endpoint: ServeEndpoint, rootURL: URL?, onVaultAction: VaultActionHandler? = nil) {
         self.endpoint = endpoint
-        self.rootURL = rootURL.standardizedFileURL.resolvingSymlinksInPath()
+        self.rootURL = rootURL?.standardizedFileURL.resolvingSymlinksInPath()
+        self.onVaultAction = onVaultAction
         super.init()
+    }
+
+    private func eventsURL() -> URL? {
+        var components = URLComponents(url: endpoint.baseURL, resolvingAgainstBaseURL: false)
+        components?.path = "/v1/bridge/events"
+        var items: [URLQueryItem] = []
+        if let rootURL {
+            items.append(URLQueryItem(name: "folderName", value: rootURL.lastPathComponent))
+            items.append(URLQueryItem(name: "folderPath", value: rootURL.path))
+        }
+        if onVaultAction != nil {
+            items.append(URLQueryItem(name: "vault", value: "1"))
+        }
+        if !items.isEmpty {
+            components?.queryItems = items
+        }
+        return components?.url
     }
 
     public func start() {
@@ -32,13 +57,7 @@ public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchec
         let urlSession = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         self.session = urlSession
 
-        var components = URLComponents(url: endpoint.baseURL, resolvingAgainstBaseURL: false)
-        components?.path = "/v1/bridge/events"
-        components?.queryItems = [
-            URLQueryItem(name: "folderName", value: rootURL.lastPathComponent),
-            URLQueryItem(name: "folderPath", value: rootURL.path),
-        ]
-        guard let url = components?.url else {
+        guard let url = eventsURL() else {
             lock.unlock()
             return
         }
@@ -99,13 +118,7 @@ public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchec
             lock.unlock()
             return
         }
-        var components = URLComponents(url: endpoint.baseURL, resolvingAgainstBaseURL: false)
-        components?.path = "/v1/bridge/events"
-        components?.queryItems = [
-            URLQueryItem(name: "folderName", value: rootURL.lastPathComponent),
-            URLQueryItem(name: "folderPath", value: rootURL.path),
-        ]
-        guard let url = components?.url else {
+        guard let url = eventsURL() else {
             lock.unlock()
             return
         }
@@ -166,10 +179,35 @@ public final class LocalFolderGateway: NSObject, URLSessionDataDelegate, @unchec
             return
         }
         let params = payload["params"] as? [String: Any] ?? [:]
+        if action.hasPrefix("vault_") {
+            guard let vaultHandler = self.onVaultAction else {
+                self.sendResponse(id: id, ok: false, result: nil, error: "Vault bridge is not enabled in Brian Desktop.")
+                return
+            }
+            vaultHandler(action, params) { [weak self] outcome in
+                guard let self else { return }
+                switch outcome {
+                case .success(let result):
+                    self.sendResponse(id: id, ok: true, result: result, error: nil)
+                case .failure(let error):
+                    self.sendResponse(id: id, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+            return
+        }
         workQueue.async { [weak self] in
             guard let self else { return }
+            guard let rootURL = self.rootURL else {
+                self.sendResponse(
+                    id: id,
+                    ok: false,
+                    result: nil,
+                    error: "No local folder is shared from Brian Desktop right now."
+                )
+                return
+            }
             do {
-                let result = try Self.execute(action: action, params: params, rootURL: self.rootURL)
+                let result = try Self.execute(action: action, params: params, rootURL: rootURL)
                 self.sendResponse(id: id, ok: true, result: result, error: nil)
             } catch {
                 self.sendResponse(id: id, ok: false, result: nil, error: error.localizedDescription)
