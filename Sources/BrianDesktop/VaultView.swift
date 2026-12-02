@@ -14,6 +14,7 @@ final class VaultController: ObservableObject {
 
     private let store: VaultStore
     private var lastActivity = Date()
+    private var lastSecretChangeCount: Int?
     private var autoLockTimer: Timer?
     private var toastTask: Task<Void, Never>?
     private var sleepObserver: NSObjectProtocol?
@@ -91,6 +92,7 @@ final class VaultController: ObservableObject {
     func lock() {
         autoLockTimer?.invalidate()
         autoLockTimer = nil
+        clearSecretClipboardIfUnchanged()
         items = []
         isUnlocked = false
         errorMessage = nil
@@ -124,18 +126,34 @@ final class VaultController: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(value, forType: .string)
+        if autoClear {
+            pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+            pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        }
         let changeCount = pb.changeCount
 
         if autoClear {
+            lastSecretChangeCount = changeCount
             showToast("Copied \(label) · clears in 30s")
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.clipboardClearDelay) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.clipboardClearDelay) { [weak self] in
                 if NSPasteboard.general.changeCount == changeCount {
                     NSPasteboard.general.clearContents()
+                    if self?.lastSecretChangeCount == changeCount {
+                        self?.lastSecretChangeCount = nil
+                    }
                 }
             }
         } else {
             showToast("Copied \(label)")
         }
+    }
+
+    private func clearSecretClipboardIfUnchanged() {
+        guard let changeCount = lastSecretChangeCount else { return }
+        if NSPasteboard.general.changeCount == changeCount {
+            NSPasteboard.general.clearContents()
+        }
+        lastSecretChangeCount = nil
     }
 
     private func persist(_ next: [VaultItem], toast: String) {
@@ -741,7 +759,6 @@ private struct VaultItemRow: View {
             Text(isRevealed ? (item.notes.isEmpty ? "(Empty note)" : item.notes) : "••••••••••••••••••••••••")
                 .font(isRevealed ? BrianFont.ui(12.5) : Font.system(size: 12.5, design: .monospaced))
                 .foregroundStyle(BrianTheme.ink)
-                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if !item.notes.isEmpty {
@@ -765,11 +782,18 @@ private struct VaultItemRow: View {
                 .foregroundStyle(BrianTheme.secondaryInk.opacity(0.72))
                 .frame(width: 68, alignment: .leading)
 
-            Text(display)
-                .font(monospaced ? Font.system(size: 12.5, design: .monospaced) : BrianFont.ui(12.5))
-                .foregroundStyle(BrianTheme.ink)
-                .lineLimit(1)
-                .textSelection(.enabled)
+            if autoClear {
+                Text(display)
+                    .font(monospaced ? Font.system(size: 12.5, design: .monospaced) : BrianFont.ui(12.5))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineLimit(1)
+            } else {
+                Text(display)
+                    .font(monospaced ? Font.system(size: 12.5, design: .monospaced) : BrianFont.ui(12.5))
+                    .foregroundStyle(BrianTheme.ink)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+            }
 
             Spacer(minLength: 6)
 
