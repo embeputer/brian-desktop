@@ -125,6 +125,12 @@ final class VaultController: ObservableObject {
 
     func lock() {
         clearSecretClipboardIfUnchanged()
+        let pending = approvalCompletions
+        approvalCompletions.removeAll()
+        pendingApprovals.removeAll()
+        for completion in pending.values {
+            completion(.failure(VaultBridgeError.denied("Vault was locked in Brian Desktop.")))
+        }
         items = []
         isUnlocked = false
         errorMessage = nil
@@ -166,13 +172,11 @@ final class VaultController: ObservableObject {
         params: [String: String],
         completion: @escaping @Sendable (Result<Any, Error>) -> Void
     ) {
-        let currentItems: [VaultItem]
-        do {
-            currentItems = isUnlocked ? items : try store.loadItems()
-        } catch {
-            completion(.failure(error))
+        guard isUnlocked else {
+            completion(.failure(VaultBridgeError.denied("Vault is locked in Brian Desktop. Unlock Vault to allow access.")))
             return
         }
+        let currentItems = items
 
         switch action {
         case "vault_list":
