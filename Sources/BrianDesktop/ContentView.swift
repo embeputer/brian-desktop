@@ -941,8 +941,17 @@ struct ContentView: View {
         showsReturnGreeting = false
 
         let images = attachments.compactMap(\.promptImage)
+        if !images.isEmpty && !model.hasRpc {
+            attachmentNotice = "Image attachments require a live RPC connection."
+            return
+        }
         let textBlocks = attachments.compactMap(\.formattedContextBlock)
         var parts: [String] = []
+
+        let isSlashCommand = trimmed.hasPrefix("/")
+        if isSlashCommand {
+            parts.append(trimmed)
+        }
 
         if let pin = selectedPin, destination == .chat, model.activeProjectID == nil {
             let bodyPart = pin.body.isEmpty ? "" : "\n\(pin.body)"
@@ -954,10 +963,12 @@ struct ContentView: View {
             parts.append(textBlocks.joined(separator: "\n\n"))
         }
 
-        if !trimmed.isEmpty {
-            parts.append(trimmed)
-        } else if !images.isEmpty {
-            parts.append("Please look at the attached image\(images.count == 1 ? "" : "s").")
+        if !isSlashCommand {
+            if !trimmed.isEmpty {
+                parts.append(trimmed)
+            } else if !images.isEmpty {
+                parts.append("Please look at the attached image\(images.count == 1 ? "" : "s").")
+            }
         }
 
         let composed = parts.joined(separator: "\n\n")
