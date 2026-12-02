@@ -98,8 +98,8 @@ enum ComposerAttachmentLoader {
         let fileName = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
         let isConvertibleImage = ["heic", "heif", "tiff", "tif", "bmp"].contains(ext)
-        let isImage = imageMimeType(forExtension: ext) != nil || isConvertibleImage
-        let sizeLimit = isImage ? maxImageBytes : maxTextBytes
+        let isDirectImage = imageMimeType(forExtension: ext) != nil
+        let sizeLimit = isConvertibleImage ? (32 * 1024 * 1024) : (isDirectImage ? maxImageBytes : maxTextBytes)
         if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
            let fileSize = values.fileSize,
            fileSize > sizeLimit
